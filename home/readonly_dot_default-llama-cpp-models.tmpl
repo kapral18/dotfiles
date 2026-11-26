@@ -24,10 +24,14 @@
 # https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF
 unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF|NVIDIA-Nemotron-3.5-Lightning-30B-A3B-UD-Q4_K_XL.gguf
 
-# Unsloth Qwen3.6-35B-A3B Dynamic Q5_K_XL plus F16 mmproj companion.
+# Unsloth Qwen3.8-27B Dynamic Q4_K_XL (~17.7 GB) plus F16 mmproj companion.
 # Dest-rename mmproj so a generic Hugging Face mmproj-F16.gguf name stays unique on disk.
-# The thinking profile keeps the hybrid default; its companion profile forces non-thinking mode.
-# No Qwen MTP draft is configured because llama.cpp support is unverified.
-# https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF
-unsloth/Qwen3.6-35B-A3B-GGUF|Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf
-unsloth/Qwen3.6-35B-A3B-GGUF|mmproj-F16.gguf|Qwen3.6-35B-A3B-mmproj-F16.gguf
+# https://huggingface.co/unsloth/Qwen3.8-27B-GGUF
+unsloth/Qwen3.8-27B-GGUF|Qwen3.8-27B-UD-Q4_K_XL.gguf
+unsloth/Qwen3.8-27B-GGUF|mmproj-F16.gguf|Qwen3.8-27B-mmproj-F16.gguf
+
+# Huihui abliterated Qwen3.8-27B, built from the Unsloth UD-Q4_K_XL quant (~17.4 GB).
+# Dest-rename the Huihui mmproj so its generic name stays unique on disk.
+# https://huggingface.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF
+huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF|Huihui-Qwen3.8-27B-abliterated-UD-Q4_K_XL.gguf
+huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF|mmproj-model-bf16.gguf|Huihui-Qwen3.8-27B-abliterated-mmproj-BF16.gguf

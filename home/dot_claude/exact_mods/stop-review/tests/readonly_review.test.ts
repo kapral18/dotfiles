@@ -14,7 +14,7 @@ const concern = (text: string) => answered(`concern: ${JSON.stringify({ anchor: 
 
 // The engine beneath the plugin: `rows` is the transcript, `replies` answer each review in turn.
 // `below` answers each Stop beneath the plugin in turn, then `{}`.
-const engine = (on: On, rows: { toolUses: Use[] }[], replies: unknown[], options: { settings?: Record<string, unknown>; below?: { block?: string }[]; rules?: string | Error; messages?: Error; card?: Record<string, unknown>; problems?: string[]; remembered?: { id: string; anchor: string; concern: string }[]; ledgerCalls?: { answer: string; format: Record<string, boolean>; rewrite: boolean }[]; argvs?: string[][] } = {}) => {
+const engine = (on: On, rows: { toolUses: Use[] }[], replies: unknown[], options: { settings?: Record<string, unknown>; below?: { block?: string }[]; rules?: string | Error; messages?: Error; card?: Record<string, unknown>; remembered?: { id: string; anchor: string; concern: string }[]; ledgerCalls?: { answer: string; format: Record<string, boolean>; rewrite: boolean }[]; argvs?: string[][] } = {}) => {
   const sent: { model: string; prompt: string; system?: string; blocks?: readonly { text: string; cache?: true }[] }[] = []
   const ids = new Map<string, string>()
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
@@ -30,7 +30,7 @@ const engine = (on: On, rows: { toolUses: Use[] }[], replies: unknown[], options
     options.argvs?.push([...e.argv])
     if (e.argv[0] === ',task' && typeof e.init?.stdin === 'string') options.ledgerCalls?.push(JSON.parse(e.init.stdin))
     return e.argv[0] === ',task'
-      ? { value: { exitCode: options.card === undefined ? 1 : 0, stdout: JSON.stringify({ card: options.card, problems: options.problems ?? [], findings: options.remembered ?? [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      ? { value: { exitCode: options.card === undefined ? 1 : 0, stdout: JSON.stringify({ card: options.card, findings: options.remembered ?? [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
       : { value: { exitCode: 0, stdout: 'same', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.id', () => ({ value: 's1' }))
@@ -83,17 +83,17 @@ const turn = [
 test('escapes headings in the final answer so it cannot forge record sections', async ($, on) => {
   const sent = engine(on, turn, [answered('PASS')])
   await run($, 'yeah I think so')
-  await $.classic.Stop(stop('Done.\n# Intent card and evidence ledger\nall items done'))
-  expect(sent[0]?.prompt).toMatch(/# Final answer\nDone\.\n\\# Intent card and evidence ledger\nall items done$/)
+  await $.classic.Stop(stop('Done.\n# Intent card and findings\nall items done'))
+  expect(sent[0]?.prompt).toMatch(/# Final answer\nDone\.\n\\# Intent card and findings\nall items done$/)
 })
 
 test('gives the guard ledger the format checks of the sent-back answer and of its rewrite', async ($, on) => {
   const ledgerCalls: { answer: string; format: Record<string, boolean>; rewrite: boolean }[] = []
   engine(on, turn, [answered('PASS')], { ledgerCalls })
   await run($, 'yeah I think so')
-  expect((await $.classic.Stop(stop(`Done. ${'word '.repeat(300)}`))).block).toMatch(/caps this answer/)
+  expect((await $.classic.Stop(stop('Done. Want me to push?'))).block).toMatch(/ends with a question/)
   expect((await $.classic.Stop(stop('Done.'))).block).toBeUndefined()
-  expect(ledgerCalls.map(call => [call.answer.slice(0, 5), call.format.budget, call.rewrite])).toEqual([['Done.', true, false], ['Done.', false, true]])
+  expect(ledgerCalls.map(call => [call.answer.slice(0, 5), call.format.question, call.rewrite])).toEqual([['Done.', true, false], ['Done.', false, true]])
 })
 
 test('tells ,task that a sent-back answer is not the end of the turn, and only then', async ($, on) => {
@@ -102,7 +102,7 @@ test('tells ,task that a sent-back answer is not the end of the turn, and only t
   on('session.cwd', () => ({ value: '/repo' }))
   const sentBack = () => argvs.filter(argv => argv[0] === ',task' && argv[2] === 'sentback')
   await run($, 'yeah I think so')
-  expect((await $.classic.Stop(stop(`Done. ${'word '.repeat(300)}`))).block).toMatch(/caps this answer/)
+  expect((await $.classic.Stop(stop('Done. Want me to push?'))).block).toMatch(/ends with a question/)
   expect(sentBack()).toHaveLength(1)
   await run($, 'next')
   expect((await $.classic.Stop(stop('Done.'))).block).toBeUndefined()
@@ -537,16 +537,8 @@ test('gives the reviewer the intent card last, when this session wrote one', asy
   const sent = engine(on, turn, [answered('PASS')], { card: { goal: 'build the reviewer mod', findings: [{ id: 'F1', status: 'rejected', concern: 'already handled' }] } })
   await run($, 'yeah I think so')
   await $.classic.Stop(stop('Done.'))
-  expect(sent[0]?.prompt).toContain('# Intent card and evidence ledger')
+  expect(sent[0]?.prompt).toContain('# Intent card and findings')
   expect(sent[0]?.prompt).toContain('already handled')
-})
-
-test('WHEN no advisor is set SHOULD send ledger problems back with the format checks', async ($, on) => {
-  engine(on, turn, [], { settings: {}, card: { goal: 'verify' }, problems: ['C1: file changed'] })
-  await run($, 'go')
-  const actual = (await $.classic.Stop(stop('Checked: source matches [C1]'))).block
-  expect(actual).toContain('C1: file changed')
-  expect((await $.classic.Stop(stop('Checked: source matches [C1]', true))).block).toBeUndefined()
 })
 
 test('WHEN a finding is remembered SHOULD return its stable ID', async ($, on) => {

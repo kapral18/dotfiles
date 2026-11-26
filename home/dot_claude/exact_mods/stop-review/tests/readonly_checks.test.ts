@@ -568,44 +568,16 @@ test('after an answer passes, a background job\'s later write still counts as a 
   expect((await $.classic.Stop(stop('The build finished.', true))).block).toMatch(/no `Checked:` list/)
 })
 
-// `n` words of prose, one word per line so no line reads as a question or a heading.
-const filler = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join('\n')
-
-test('sends back an answer over the §8 word budget: 250 for a change report, 200 otherwise, lists and tables included', async ($, on) => {
-  engine(on)
-  await $.turn.start({ text: 'fix it', turnId: 't1' })
-  await $.tool.call(edit('/repo/a.ts'))
-  expect((await $.classic.Stop(stop(`Done.\n\nChecked:\n- tests pass [C1]\n${filler(246)}`))).block).toMatch(/is 251 words; .*caps this answer at 250/)
-  await $.turn.start({ text: 'fix it', turnId: 't2' })
-  await $.tool.call(edit('/repo/a.ts'))
-  expect((await $.classic.Stop(stop(`Done.\n\nChecked:\n- tests pass [C1]\n${filler(245)}`))).block).toBeUndefined()
-  await $.turn.start({ text: 'why is it slow', turnId: 't3' })
-  await $.tool.call({ tool: 'Read', file_path: '/repo/a.ts' })
-  expect((await $.classic.Stop(stop(`| a | b |\n| --- | --- |\n${filler(199)}`))).block).toMatch(/is 201 words; .*caps this answer at 200/)
-})
-
-test('the word budget skips fenced drafts, quotes, and tool-free answers; a prompt for detail is left to the agent', async ($, on) => {
-  engine(on)
-  await $.turn.start({ text: 'draft the PR body', turnId: 't1' })
-  await $.tool.call({ tool: 'Read', file_path: '/repo/a.ts' })
-  expect((await $.classic.Stop(stop(`Draft:\n\n\`\`\`md\n${filler(400)}\n\`\`\`\n\n> ${filler(50).replace(/\n/g, ' ')}`))).block).toBeUndefined()
-  await $.turn.start({ text: 'explain it', turnId: 't2' })
-  expect((await $.classic.Stop(stop(filler(400)))).block).toBeUndefined()
-  await $.turn.start({ text: 'explain the flow in detail', turnId: 't3' })
-  await $.tool.call({ tool: 'Read', file_path: '/repo/a.ts' })
-  expect((await $.classic.Stop(stop(filler(400)))).block).toMatch(/is 400 words; .*keep the answer as it is/s)
-})
-
-// §8 exempts Markdown blocks, including their list containers and lazy quote continuations.
+// Exempt Markdown blocks (fences inside lists, lazy quote continuations) must not trigger question/report checks.
 for (const [name, answer] of [
-  ['a list contains an indented fence', `- Example:\n\n    \`\`\`ts\n    ${filler(300).replace(/\n/g, '\n    ')}\n    \`\`\``],
-  ['nested lists contain a tilde fence', `- Outer\n  1. Example:\n\n      ~~~\n      ${filler(300).replace(/\n/g, '\n      ')}\n      ~~~`],
-  ['a fence opens on a list marker', `- \`\`\`ts\n  ${filler(300).replace(/\n/g, '\n  ')}\n  \`\`\``],
-  ['a blockquote has lazy paragraph continuations', `> Quoted.\n${filler(300)}`],
-  ['a lazy quote continuation resembles a setext underline', `> Quoted.\n===\n${filler(300)}`],
-  ['a list contains a lazily continued blockquote', `- Quote:\n\n  > Quoted.\n  ${filler(300).replace(/\n/g, '\n  ')}`],
+  ['a list contains an indented fence', '- Example:\n\n    ```ts\n    Should I push?\n    ```'],
+  ['nested lists contain a tilde fence', '- Outer\n  1. Example:\n\n      ~~~\n      Should I push?\n      ~~~'],
+  ['a fence opens on a list marker', '- ```ts\n  Should I push?\n  ```'],
+  ['a blockquote has lazy paragraph continuations', '> Quoted.\nShould I push?'],
+  ['a lazy quote continuation resembles a setext underline', '> Quoted.\n===\nShould I push?'],
+  ['a list contains a lazily continued blockquote', '- Quote:\n\n  > Quoted.\n  Should I push?'],
 ]) {
-  test(`WHEN ${name} SHOULD exclude its words from the budget`, async ($, on) => {
+  test(`WHEN ${name} SHOULD ignore its trailing question`, async ($, on) => {
     engine(on)
     await $.turn.start({ text: 'explain', turnId: 't1' })
     await $.tool.call({ tool: 'Read', file_path: '/repo/a.ts' })
@@ -647,20 +619,20 @@ for (const [name, answer] of [
 }
 
 for (const [name, answer] of [
-  ['a quoted HTML block ends at a blank line', `> <div>\n> html\n>\n> Paragraph.\n${filler(300)}`],
-  ['a quoted raw HTML block closes', `> <script>\n> code\n> </script>\n> Paragraph.\n${filler(300)}`],
-  ['a quoted HTML comment closes', `> <!-- comment -->\n> Paragraph.\n${filler(300)}`],
-  ['an empty multi-digit ordered item contains a fence', `10.   \n    \`\`\`\n    ${filler(300).replace(/\n/g, '\n    ')}\n    \`\`\``],
-  ['a blank line ends an empty item before a root fence', `- \n\n  \`\`\`\n${filler(300)}\n\`\`\``],
-  ['a malformed block tag has a slash after its name', `> <div/foo>\n${filler(300)}`],
-  ['a malformed closing block tag has a slash after its name', `> </div/foo>\n${filler(300)}`],
-  ['a malformed self-closing block tag has a space after its slash', `> <div/ >\n${filler(300)}`],
-  ['an HTML tag uses non-ASCII spacing', `> <a\u00a0b>\n${filler(300)}`],
-  ['a closing HTML tag uses non-ASCII spacing', `> </a\u00a0>\n${filler(300)}`],
-  ['a quoted paragraph contains a non-ASCII space line', `> Paragraph.\n\u00a0\n${filler(300)}`],
-  ['an invalid opening HTML tag is quoted paragraph text', `> <custom_tag>\n${filler(300)}`],
-  ['an invalid closing HTML tag is quoted paragraph text', `> </custom_tag>\n${filler(300)}`],
-  ['an HTML tag continues a quoted paragraph', `> Paragraph.\n> <a>\n${filler(300)}`],
+  ['a quoted HTML block ends at a blank line', '> <div>\n> html\n>\n> Paragraph.\nShould I push?'],
+  ['a quoted raw HTML block closes', '> <script>\n> code\n> </script>\n> Paragraph.\nShould I push?'],
+  ['a quoted HTML comment closes', '> <!-- comment -->\n> Paragraph.\nShould I push?'],
+  ['an empty multi-digit ordered item contains a fence', '10.   \n    ```\n    Should I push?\n    ```'],
+  ['a blank line ends an empty item before a root fence', '- \n\n  ```\nShould I push?\n```'],
+  ['a malformed block tag has a slash after its name', '> <div/foo>\nShould I push?'],
+  ['a malformed closing block tag has a slash after its name', '> </div/foo>\nShould I push?'],
+  ['a malformed self-closing block tag has a space after its slash', '> <div/ >\nShould I push?'],
+  ['an HTML tag uses non-ASCII spacing', '> <a\u00a0b>\nShould I push?'],
+  ['a closing HTML tag uses non-ASCII spacing', '> </a\u00a0>\nShould I push?'],
+  ['a quoted paragraph contains a non-ASCII space line', '> Paragraph.\n\u00a0\nShould I push?'],
+  ['an invalid opening HTML tag is quoted paragraph text', '> <custom_tag>\nShould I push?'],
+  ['an invalid closing HTML tag is quoted paragraph text', '> </custom_tag>\nShould I push?'],
+  ['an HTML tag continues a quoted paragraph', '> Paragraph.\n> <a>\nShould I push?'],
 ]) {
   test(`WHEN ${name} SHOULD exclude the lazy quoted paragraph`, async ($, on) => {
     engine(on)
@@ -685,16 +657,16 @@ test('WHEN a lazy blockquote ends with a question SHOULD leave the quoted questi
 })
 
 for (const [name, answer] of [
-  ['a list fence ends by dedenting', `- \`\`\`\n  code\n${filler(201)}`],
-  ['a blank line ends a lazy blockquote', `> Quoted.\nlazy continuation\n\n${filler(201)}`],
-  ['a heading interrupts a lazy blockquote', `> Quoted.\n# Heading\n${filler(200)}`],
-  ['a quoted fence has no lazy continuation', `> \`\`\`\n> code\n${filler(201)}`],
+  ['a list fence ends by dedenting', '- ```\n  code\nShould I push?'],
+  ['a blank line ends a lazy blockquote', '> Quoted.\nlazy continuation\n\nShould I push?'],
+  ['a heading interrupts a lazy blockquote', '> Quoted.\n# Heading\nShould I push?'],
+  ['a quoted fence has no lazy continuation', '> ```\n> code\nShould I push?'],
 ]) {
-  test(`WHEN ${name} SHOULD count the following prose`, async ($, on) => {
+  test(`WHEN ${name} SHOULD check the following prose`, async ($, on) => {
     engine(on)
     await $.turn.start({ text: 'explain', turnId: 't1' })
     await $.tool.call({ tool: 'Read', file_path: '/repo/a.ts' })
-    expect((await $.classic.Stop(stop(answer))).block).toMatch(/is 201 words; .*caps this answer at 200/)
+    expect((await $.classic.Stop(stop(answer))).block).toMatch(/ends with a question/)
   })
 }
 
@@ -707,11 +679,10 @@ test('a turn woken by a background job keeps the typed prompt\'s request for a l
   expect((await $.classic.Stop(stop('Benchmark done.\n\nNext steps:\n- tune the cache'))).block).toBeUndefined()
 })
 
-test('a change with no Checked: list gets the 250-word change budget, so 220 words only miss the list', async ($, on) => {
+test('does not block a long answer when report format checks pass', async ($, on) => {
   engine(on)
   await $.turn.start({ text: 'fix it', turnId: 't1' })
   await $.tool.call(edit('/repo/a.ts'))
-  const block = (await $.classic.Stop(stop(filler(220)))).block
-  expect(block).toMatch(/no `Checked:` list/)
-  expect(block).not.toMatch(/caps this answer/)
+  const long = Array.from({ length: 300 }, (_, i) => `word${i}`).join('\n')
+  expect((await $.classic.Stop(stop(`Done.\n\nChecked:\n- tests pass\n${long}`))).block).toBeUndefined()
 })

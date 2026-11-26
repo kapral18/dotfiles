@@ -242,6 +242,7 @@ class PackageRecoveryTests(unittest.TestCase):
             "07-generate-mcp-configs",
             "07-merge-claude-global-config",
             "07-merge-pi-config",
+            "07-merge-antigravity-hooks",
         ]
         for name in names:
             filename = f"run_onchange_after_{name}.sh.tmpl"

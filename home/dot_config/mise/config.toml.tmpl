@@ -6,14 +6,14 @@ idiomatic_version_file_enable_tools = ["node"]
 trusted_config_paths = ["{{ .chezmoi.homeDir }}/code", "{{ .chezmoi.sourceDir | dir }}"]
 
 [tools]
-bun = "1.4.4"
+bun = "1.4.5"
 go = "1.27.4"
 java = "openjdk-21"
 neovim = "0.12.6"
 node = "26.13.1"
 # Global pnpm tracks the latest release; a project pins its own via a local mise config.
 pnpm = "12.21.0"
-ruby = "4.0.9"
+ruby = "4.0.10"
 # rust-analyzer: Claude Code rust-analyzer-lsp plugin.
 rust = { version = "1.100.0", components = "rust-analyzer" }
 # @mise-bump-hold: Yarn Classic for projects still on yarn.

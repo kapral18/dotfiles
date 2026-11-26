@@ -1,0 +1,13 @@
+{
+  "antigravity_hooks": {
+    "stop-review": {
+      "Stop": [
+        {
+          "type": "command",
+          "command": "python3 \"$HOME/.gemini/config/hooks/stop-review.py\"",
+          "timeout": 120
+        }
+      ]
+    }
+  }
+}

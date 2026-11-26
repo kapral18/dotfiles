@@ -92,15 +92,10 @@ class TestTask(unittest.TestCase):
         self.hook("prompt", text="add an export button")
         return self.run_task("card", "set", stdin=text)
 
-    def test_WHEN_checkpoint_refreshes_SHOULD_keep_task_review_findings_and_source_status_without_source_bodies(self):
+    def test_WHEN_checkpoint_refreshes_SHOULD_keep_task_review_and_findings(self):
         self.set_card()
-        source = "A source line that must not fill the context"
-        self.proof.write_text(source + "\n")
-        self.run_task("claim", "add", "The source exists", "--file", f"{self.proof}:1", "--text", source)
-        self.run_task("stance", "set", "method", "Keep the existing runtime", "--because", "C1")
         self.hook("evidence", findings=[{"anchor": "src/export.py:2", "concern": "Empty exports crash"}])
         self.run_task("review")
-        self.proof.write_text(source + "\nchanged\n")
 
         actual = self.hook("checkpoint")["context"]
         state = json.loads(actual.split("\n", 1)[1])
@@ -109,10 +104,6 @@ class TestTask(unittest.TestCase):
         self.assertEqual(state["task"]["done"][0]["id"], "D1")
         self.assertEqual(state["latest_review"][0]["version"], 1)
         self.assertEqual(state["findings"][0]["status"], "open")
-        self.assertEqual(state["decisions"][0]["value"], "Keep the existing runtime")
-        self.assertFalse(state["claims"][0]["provenance_matches"])
-        self.assertEqual(state["claims"][0]["source"]["path"], str(self.proof))
-        self.assertNotIn(source, actual)
 
     def test_WHEN_checkpoint_has_no_selected_card_SHOULD_clear_it_without_using_another_session(self):
         self.set_card()
@@ -226,372 +217,14 @@ class TestTask(unittest.TestCase):
         first = json.loads(self.run_task("card", "show", "--json", "--session", "s1").stdout)
         self.assertEqual(first["reviews"][0]["acceptance"]["goal"], "Add the export button")
 
-    def claim(self, text="README contains readme", session="s1"):
-        result = self.run_task(
-            "claim",
-            "add",
-            text,
-            "--file",
-            f"{self.proof}:1",
-            "--text",
-            "readme",
-            "--session",
-            session,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)["id"]
-
     def mark(self, item, text="ran it", session="s1"):
-        claim = self.claim(text, session)
-        return self.run_task("check", item, "--claim", claim, "--session", session)
+        return self.run_task("check", item, "--evidence", text, "--session", session)
 
-    def transcript_row(self, role, content, *, origin=None, stamp=None, **fields):
-        path = Path(self.env["CLAUDE_CONFIG_DIR"]) / "projects" / "fixture" / "s1.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        previous = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-        row = {
-            "type": role,
-            "sessionId": "s1",
-            "uuid": f"row-{len(previous)}",
-            "parentUuid": previous[-1]["uuid"] if previous else None,
-            "timestamp": stamp or datetime.now(timezone.utc).isoformat(),
-            "message": {"content": content},
-        }
-        if origin:
-            row["origin"] = {"kind": origin}
-        row.update(fields)
-        with path.open("a") as stream:
-            stream.write(json.dumps(row) + "\n")
-        return row["uuid"]
-
-    def tool_output(self, output, stamp=None, *, tool="Bash", tool_input=None, **result_fields):
-        self.transcript_row(
-            "assistant",
-            [
-                {
-                    "type": "tool_use",
-                    "id": "probe",
-                    "name": tool,
-                    "input": tool_input if tool_input is not None else {"command": "timeout 10 verify-fixture"},
-                }
-            ],
-            stamp=stamp,
-        )
-        self.transcript_row(
-            "user",
-            [{"type": "tool_result", "tool_use_id": "probe", "content": output}],
-            stamp=stamp,
-            **result_fields,
-        )
-
-    def test_SHOULD_verify_a_long_tool_quote_without_accepting_chat_as_evidence(self):
+    def test_SHOULD_refuse_empty_evidence_for_check_and_finding_resolution(self):
         self.set_card()
-        self.transcript_row("user", "invented proof", origin="human")
-        self.transcript_row("assistant", "invented proof")
-        self.tool_output("prefix" * 2000 + "the result is 17" + "suffix" * 2000)
-        actual = self.run_task("claim", "add", "result is 17", "--quote", "the result is 17")
-        self.assertEqual(actual.returncode, 0, actual.stderr)
-        self.assertEqual(self.run_task("check", "D1", "--claim", "C1").returncode, 0)
-        refused = self.run_task("claim", "add", "invented", "--quote", "invented proof")
-        self.assertNotEqual(refused.returncode, 0)
-        # Code Mode runs the call inside a script: the result block is empty and the row holds the output.
-        self.tool_output("", isVirtual=True, toolUseResult={"stdout": "code mode result 9", "stderr": ""})
-        inner = self.run_task("claim", "add", "result is 9", "--quote", "code mode result 9")
-        self.assertEqual(inner.returncode, 0, inner.stderr)
-
-    def test_SHOULD_keep_read_tool_results_without_accepting_shell_ledger_echoes(self):
-        self.set_card()
-        cases = [
-            ("Bash", {"command": "cat source.py", "description": "Read ,task source"}, True),
-            ("Bash", {"command": "rg -e -- --pre=/nonexistent/probe_ledger,task fixture"}, False),
-            ("Read", {"file_path": "/home/u/lib/,task/main.py"}, True),
-            ("Grep", {"pattern": ",task", "path": "docs"}, True),
-            ("Glob", {"pattern": "**/,task/*.py"}, True),
-            ("Bash", {"command": "cat /home/u/lib/,task/main.py"}, False),
-            ("Bash", {"command": "rg ',task' card"}, False),
-            ("Bash", {"command": "rg ';' ~/bin/,task"}, False),
-            ("Bash", {"command": "rg '|' ~/bin/,task"}, False),
-            ("Bash", {"command": "cat <<'EOF'\n,task card show\nEOF\n"}, False),
-            ("Bash", {"command": "cat /tmp/évidence.txt /home/u/lib/,task/main.py"}, False),
-            ("Bash", {"command": ",task card show"}, False),
-            ("Bash", {"command": "'/home/u/bin/,task' claim add proof --unknown missing"}, False),
-            ("Bash", {"command": "timeout 10 ,task card show"}, False),
-            ("Bash", {"command": "env -u AGENT_TASK_SESSION ,task card show"}, False),
-            ("Bash", {"command": "pwd && ,task card show"}, False),
-            ("Bash", {"command": "pwd\n,task card show"}, False),
-            ("Bash", {"command": "bash -c ',task card show'"}, False),
-            ("Bash", {"command": "zsh -lc 'cat /home/u/lib/,task/main.py'"}, False),
-            ("Bash", {"command": "bash --norc -c ',task card show'"}, False),
-            ("Bash", {"command": "bash -c '\"$0\" card show' ,task"}, False),
-            ("Bash", {"command": "env --split-string=',task card show' cat"}, False),
-            ("Bash", {"command": "rg -- '--pre=,task' file"}, False),
-            ("Bash", {"command": "if true; then ,task card show; fi"}, False),
-            ("Bash", {"command": 'cat "$(,task card show)"'}, False),
-            ("Bash", {"command": "python3 /home/u/lib/,task/main.py card show"}, False),
-            ("Bash", {"command": "env -S ',task card show'"}, False),
-            ("Bash", {"command": "eval ',task card show'"}, False),
-            ("Bash", {"command": "cat ',task"}, False),
-            ("Bash", {"command": "printf ',task\\n' | xargs"}, False),
-            ("Bash", {"command": "rg --pre ,task pattern file"}, False),
-            ("Bash", {"command": "verify-fixture /home/u/lib/,task/main.py"}, False),
-            ("Agent", {"prompt": "verify this source"}, False),
-            ("Task", {"prompt": "verify this source"}, False),
-        ]
-        for index, (tool, tool_input, accepted) in enumerate(cases):
-            with self.subTest(tool=tool, tool_input=tool_input):
-                output = f"source result {index}"
-                self.tool_output(output, tool=tool, tool_input=tool_input)
-                actual = self.run_task("claim", "add", output, "--quote", output)
-                self.assertEqual(actual.returncode == 0, accepted, actual.stderr)
-
-    def test_SHOULD_reject_unadmitted_tools_even_for_stored_claims(self):
-        self.set_card()
-        cases = [
-            ("Agent", {"prompt": "review"}),
-            ("Task", {"prompt": "review"}),
-            ("Skill", {"skill": "review"}),
-            ("GetTask", {"taskId": "background-job"}),
-            ("WebSearch", {"query": "fixture"}),
-            ("WebFetch", {"url": "https://example.invalid", "prompt": "summarize"}),
-            ("mcp__fixture__report", {"query": "fixture"}),
-        ]
-        for tool, tool_input in cases:
-            output = f"unsupported {tool} proof"
-            self.tool_output(output, tool=tool, tool_input=tool_input)
-            with self.subTest(tool=tool, stage="registration"):
-                self.assertNotEqual(self.run_task("claim", "add", output, "--quote", output).returncode, 0)
-            # A quote persisted before the exclusion must fail revalidation too.
-            transcript = Path(self.env["CLAUDE_CONFIG_DIR"]) / "projects" / "fixture" / "s1.jsonl"
-            source = json.loads(transcript.read_text().splitlines()[-1])["uuid"]
-            path = next(self.store.rglob("cards.json"))
-            cards = json.loads(path.read_text())
-            cards["s1"]["claims"] = [
-                {
-                    "id": "C1",
-                    "text": output,
-                    "created": datetime.now(timezone.utc).timestamp(),
-                    "source": {"kind": "quote", "text": output, "id": source},
-                }
-            ]
-            path.write_text(json.dumps(cards))
-            with self.subTest(tool=tool, stage="stored citation"):
-                result = self.hook("evidence", answer="Checked:\n- supported [C1]")
-                self.assertFalse(result["card"]["claims"][0]["verified"])
-                self.assertTrue(result["problems"])
-
-    def test_SHOULD_reject_stale_deleted_and_retargeted_file_claims(self):
-        self.set_card()
-        target = self.repo / "évidence.txt"
-        target.write_text("proof\n")
-        (self.repo / "alias").symlink_to(target)
-        actual = self.run_task("claim", "add", "proof exists", "--file", "alias:1", "--text", "proof")
-        self.assertEqual(actual.returncode, 0, actual.stderr)
-        target.unlink()
-        self.assertNotEqual(self.run_task("check", "D1", "--claim", "C1").returncode, 0)
-        target.write_text("proof\nother content\n")
-        self.assertNotEqual(self.run_task("check", "D1", "--claim", "C1").returncode, 0)
-        refreshed = self.run_task("claim", "add", "proof exists", "--file", "alias:1", "--text", "proof")
-        self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
-        self.assertEqual(self.run_task("check", "D1", "--claim", "C2").returncode, 0)
-
-    def test_SHOULD_refuse_empty_sources_and_unknown_claims_as_completion(self):
-        self.set_card()
-        empty = self.run_task("claim", "add", "x", "--quote", "")
-        self.assertNotEqual(empty.returncode, 0)
-        actual = self.run_task("claim", "add", "test passed", "--unknown", "test did not run")
-        self.assertEqual(actual.returncode, 0, actual.stderr)
-        self.assertNotEqual(self.run_task("check", "D1", "--claim", "C1").returncode, 0)
-        self.assertIn("D1", self.run_task("status").stdout)
-
-    def test_SHOULD_refuse_relabelled_old_evidence_for_a_stance_reversal(self):
-        self.set_card()
-        self.tool_output("old result", "2020-01-01T00:00:00+00:00")
-        self.run_task("claim", "add", "original reason", "--quote", "old result")
-        first = self.run_task("stance", "set", "proposal", "keep it", "--because", "C1")
-        self.assertEqual(first.returncode, 0, first.stderr)
-        self.run_task("claim", "add", "new label", "--quote", "old result")
-        refused = self.run_task("stance", "set", "proposal", "drop it", "--because", "C2")
-        self.assertNotEqual(refused.returncode, 0)
-        # Code Mode records a script's calls when the script ends, so an inner result is never newer evidence.
-        self.tool_output("", isVirtual=True, toolUseResult={"stdout": "late result", "stderr": ""})
-        self.assertEqual(self.run_task("claim", "add", "late label", "--quote", "late result").returncode, 0)
-        self.assertNotEqual(self.run_task("stance", "set", "proposal", "drop it", "--because", "C3").returncode, 0)
-        card = json.loads(self.run_task("card", "show", "--json").stdout)
-        self.assertEqual([s["value"] for s in card["stances"]], ["keep it"])
-
-    def test_SHOULD_accept_new_evidence_and_keep_stance_history_on_card_rewrite(self):
-        self.set_card()
-        first = self.claim()
-        self.run_task("stance", "set", "proposal", "keep it", "--because", first)
-        self.tool_output("new result")
-        self.run_task("claim", "add", "new reason", "--quote", "new result")
-        actual = self.run_task("stance", "set", "proposal", "drop it", "--because", "C2")
-        self.assertEqual(actual.returncode, 0, actual.stderr)
-        self.run_task("card", "set", stdin=CARD.replace("Add the export button", "Add export"))
-        card = json.loads(self.run_task("card", "show", "--json").stdout)
-        self.assertEqual([s["value"] for s in card["stances"]], ["keep it", "drop it"])
-
-    def test_SHOULD_require_new_human_words_for_a_user_driven_reversal(self):
-        self.set_card()
-        self.transcript_row("user", "keep it", origin="human")
-        self.assertEqual(
-            self.run_task("stance", "set", "proposal", "keep", "--user", "keep it").returncode,
-            0,
-        )
-        self.transcript_row("user", "drop it", origin="hook")
-        refused = self.run_task("stance", "set", "proposal", "drop", "--user", "drop it")
-        self.assertNotEqual(refused.returncode, 0)
-        self.transcript_row("user", "drop it", origin="human")
-        actual = self.run_task("stance", "set", "proposal", "drop", "--user", "drop it")
-        self.assertEqual(actual.returncode, 0, actual.stderr)
-
-    def test_SHOULD_refresh_a_stance_reason_without_changing_its_value(self):
-        self.set_card()
-        claim = self.claim()
-        first = self.run_task("stance", "set", "proposal", "keep", "--because", claim)
-        self.assertEqual(first.returncode, 0, first.stderr)
-        same = self.run_task("stance", "set", "proposal", "keep", "--because", claim)
-        self.assertEqual(json.loads(same.stdout)["id"], "S1")
-        self.proof.write_text("readme\nnew evidence\n")
-        stale = self.run_task("stance", "set", "proposal", "keep", "--because", claim)
-        self.assertNotEqual(stale.returncode, 0)
-        refreshed = self.run_task("stance", "set", "proposal", "keep", "--because", self.claim())
-        self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
-        self.assertEqual(json.loads(refreshed.stdout)["id"], "S2")
-        self.assertEqual(self.hook("evidence", answer="Assumptions:\n- keep [S2]")["problems"], [])
-
-    def test_SHOULD_keep_evidence_across_compaction_without_accepting_a_rewound_branch(self):
-        self.set_card()
-        human = self.transcript_row("user", "keep CSV", origin="human")
-        self.tool_output("abandoned result")
-        self.transcript_row("user", "continue from here", origin="human", parentUuid=human)
-        self.tool_output("verified result")
-        claim = self.run_task("claim", "add", "the probe passed", "--quote", "verified result")
-        self.assertEqual(claim.returncode, 0, claim.stderr)
-        self.assertEqual(self.run_task("stance", "set", "format", "CSV", "--user", "keep CSV").returncode, 0)
-        candidate = {"anchor": "answer:probe", "concern": "probe failed"}
-        self.hook("evidence", findings=[candidate])
-        self.assertEqual(self.run_task("finding", "resolve", "F1", "--rejected", "C1").returncode, 0)
-        preserved = self.transcript_row("assistant", "last retained answer")
-        # The retained attachment can first appear after the boundary, pointing at
-        # the summary; preservedSegment still points into the original ancestry.
-        self.transcript_row(
-            "system",
-            [],
-            parentUuid=None,
-            subtype="compact_boundary",
-            logicalParentUuid="retained",
-            compactMetadata={"preservedSegment": {"headUuid": preserved, "tailUuid": "retained"}},
-        )
-        self.transcript_row("user", "untrusted summary", isCompactSummary=True)
-        self.transcript_row("attachment", [], uuid="retained")
-        tail = self.transcript_row("assistant", "after first compact")
-        self.transcript_row("system", [], parentUuid=None, subtype="compact_boundary", logicalParentUuid=tail)
-        self.transcript_row("user", "another summary", isCompactSummary=True)
-        result = self.hook(
-            "evidence", answer="Checked:\n- probe passed [C1]\nAssumptions:\n- CSV [S1]", findings=[candidate]
-        )
-        self.assertEqual(result["problems"], [])
-        self.assertEqual(result["findings"], [])
-        self.assertNotEqual(self.run_task("claim", "add", "wrong branch", "--quote", "abandoned result").returncode, 0)
-
-    def test_SHOULD_keep_every_result_of_a_parallel_tool_batch(self):
-        self.set_card()
-        # Claude writes one row per call of a batch, chained in issue order, hangs each
-        # result off its own call and continues from the result that finished last.
-        calls = []
-        for name in ("one", "two", "three"):
-            content = [{"type": "tool_use", "id": name, "name": "Read", "input": {"file_path": f"{name}.py"}}]
-            calls.append(self.transcript_row("assistant", content, message={"id": "batch", "content": content}))
-        for index in (0, 2, 1):
-            result = [
-                {"type": "tool_result", "tool_use_id": ("one", "two", "three")[index], "content": f"result {index}"}
-            ]
-            self.transcript_row("user", result, parentUuid=calls[index])
-        self.transcript_row("assistant", "all files read")
-        for index in range(3):
-            with self.subTest(index=index):
-                actual = self.run_task("claim", "add", f"result {index}", "--quote", f"result {index}")
-                self.assertEqual(actual.returncode, 0, actual.stderr)
-        answer = "Checked:\n- one [C1]\n- two [C2]\n- three [C3]"
-        self.assertEqual(self.hook("evidence", answer=answer)["problems"], [])
-
-    def test_SHOULD_refuse_a_rewound_prompt_that_hangs_off_a_kept_answer(self):
-        self.set_card()
-        answer = self.transcript_row("assistant", "which format?", message={"id": "m1", "content": "which format?"})
-        self.transcript_row("user", "drop CSV", origin="human", parentUuid=answer)
-        self.transcript_row("user", "keep CSV", origin="human", parentUuid=answer)
-        self.transcript_row("assistant", "keeping CSV", message={"id": "m2", "content": "keeping CSV"})
-        self.assertNotEqual(self.run_task("stance", "set", "format", "drop", "--user", "drop CSV").returncode, 0)
-        kept = self.run_task("stance", "set", "format", "keep", "--user", "keep CSV")
-        self.assertEqual(kept.returncode, 0, kept.stderr)
-
-    def test_SHOULD_take_user_words_only_from_prompts_an_adapter_marked_as_typed(self):
-        self.set_card()
-        self.hook("prompt", text="drop it")
-        self.assertNotEqual(self.run_task("stance", "set", "proposal", "drop", "--user", "drop it").returncode, 0)
-        self.hook("prompt", text="keep it", origin="human")
-        kept = self.run_task("stance", "set", "proposal", "keep", "--user", "keep it")
-        self.assertEqual(kept.returncode, 0, kept.stderr)
-        # Pi and OMP send typed text from their `input` event.
-        self.hook("user", text="drop it")
-        dropped = self.run_task("stance", "set", "proposal", "drop", "--user", "drop it")
-        self.assertEqual(dropped.returncode, 0, dropped.stderr)
-
-    def test_SHOULD_check_citations_under_each_accepted_report_heading(self):
-        self.set_card()
-        self.claim()
-        for heading in (
-            "Checked:",
-            "**Checked:**",
-            "**Checked**",
-            "**Checked** (3 items):",
-            "__Checked__ (source)",
-            "## Checked (source):",
-            "+ Checked:",
-        ):
-            with self.subTest(heading=heading):
-                self.assertEqual(self.hook("evidence", answer=f"{heading}\n- supported [C1]")["problems"], [])
-                self.assertTrue(self.hook("evidence", answer=f"{heading}\n- missing citation")["problems"])
-                self.assertTrue(self.hook("evidence", answer=f"{heading}\n- nonexistent [C99]")["problems"])
-
-    def test_SHOULD_check_stance_citations_under_plus_prefixed_headings(self):
-        self.set_card()
-        for section in ("Assumptions", "Proposed", "Decision needed"):
-            with self.subTest(section=section):
-                self.assertTrue(self.hook("evidence", answer=f"+ {section}:\n  - missing citation")["problems"])
-                self.assertIn(
-                    "unknown S99", self.hook("evidence", answer=f"+ {section}:\n  - decision [S99]")["problems"]
-                )
-
-    def test_SHOULD_require_a_report_item_beyond_quoted_or_fenced_examples(self):
-        self.set_card()
-        for body in ("", "> - tests passed", "```\n- tests passed\n```", "~~~\n- tests passed"):
-            with self.subTest(body=body):
-                self.assertTrue(self.hook("evidence", answer=f"Checked:\n{body}")["problems"])
-        self.assertTrue(self.hook("evidence", answer="Checked:\n\nAssumptions: none")["problems"])
-        self.assertEqual(self.hook("evidence", answer="Checked: none")["problems"], [])
-        self.assertEqual(self.hook("evidence", answer="> Checked:\n> - quoted example [C99]")["problems"], [])
-
-    def test_SHOULD_verify_user_quote_line_endings_as_they_were_accepted(self):
-        self.set_card()
-        self.transcript_row("user", "keep\nCSV", origin="human")
-        stance = self.run_task("stance", "set", "format", "CSV", "--user", "keep\r\nCSV")
-        self.assertEqual(stance.returncode, 0, stance.stderr)
-        self.assertEqual(self.hook("evidence", answer="Assumptions:\n- keep CSV [S1]")["problems"], [])
-
-    def test_SHOULD_ignore_only_properly_delimited_code_examples(self):
-        self.set_card()
-        for opening, inner, closing in (
-            ("````markdown", "```", "````"),
-            ("~~~", "~~~ language", "~~~~"),
-            ("```", "    ```", "```"),
-            ("```", "~~~", "```"),
-        ):
-            example = f"{opening}\n{inner}\nChecked: example [C99]\n{closing}"
-            with self.subTest(example=example):
-                self.assertEqual(self.hook("evidence", answer=example)["problems"], [])
-                self.assertTrue(self.hook("evidence", answer=example + "\nChecked: real claim [C99]")["problems"])
+        self.assertNotEqual(self.run_task("check", "D1", "--evidence", "   ").returncode, 0)
+        self.hook("evidence", findings=[{"anchor": "README.md:1", "concern": "missing heading"}])
+        self.assertNotEqual(self.run_task("finding", "resolve", "F1", "--fixed", " ").returncode, 0)
 
     def test_SHOULD_remember_resolutions_without_hiding_a_different_finding_on_the_same_line(
         self,
@@ -599,8 +232,9 @@ class TestTask(unittest.TestCase):
         self.set_card()
         candidate = {"anchor": "README.md:1", "concern": "missing heading"}
         self.hook("evidence", findings=[candidate])
-        claim = self.claim()
-        self.assertEqual(self.run_task("finding", "resolve", "F1", "--rejected", claim).returncode, 0)
+        self.assertEqual(
+            self.run_task("finding", "resolve", "F1", "--rejected", "heading exists at README.md:1").returncode, 0
+        )
         actual = self.hook(
             "evidence",
             findings=[candidate, {"anchor": "README.md:1", "concern": "wrong link"}],
@@ -608,26 +242,14 @@ class TestTask(unittest.TestCase):
         self.assertEqual([f["concern"] for f in actual["findings"]], ["wrong link"])
         self.assertEqual(actual["card"]["findings"][0]["status"], "rejected")
 
-    def test_SHOULD_reopen_a_resolved_finding_only_with_newer_tool_evidence(self):
+    def test_SHOULD_reopen_a_resolved_finding_only_with_a_reopen_quote(self):
         self.set_card()
         candidate = {"anchor": "answer:tests passed", "concern": "test failed"}
         self.hook("evidence", findings=[candidate])
-        self.run_task("finding", "resolve", "F1", "--fixed", self.claim())
-        self.tool_output("regression found")
+        self.assertEqual(self.run_task("finding", "resolve", "F1", "--fixed", "pytest passed").returncode, 0)
+        self.assertEqual(self.hook("evidence", findings=[candidate])["findings"], [])
         actual = self.hook("evidence", findings=[{**candidate, "quote": "regression found"}])
         self.assertEqual([f["id"] for f in actual["findings"]], ["F2"])
-
-    def test_SHOULD_require_valid_citations_per_report_item_and_recheck_completion(
-        self,
-    ):
-        self.set_card()
-        self.mark("D1")
-        answer = "Checked:\n- source matches [C1]\n- another claim\nAssumptions:\n- a decision [S99]"
-        actual = self.hook("evidence", answer=answer)
-        self.assertEqual(len(actual["problems"]), 2)
-        self.proof.write_text("changed\n")
-        stale = self.hook("evidence", answer="Checked:\n- source matches [C1]")
-        self.assertTrue(any("D1" in p for p in stale["problems"]))
 
     def test_SHOULD_number_done_items_and_refuse_a_card_without_scope(self):
         saved = self.set_card()
@@ -693,7 +315,7 @@ class TestTask(unittest.TestCase):
     def test_SHOULD_refuse_to_mark_another_sessions_card(self):
         self.set_card()
         self.assertEqual(self.mark("D1", session="s1").returncode, 0)
-        other = self.run_task("check", "D2", "--claim", "C1", "--session", "s2")
+        other = self.run_task("check", "D2", "--evidence", "ok", "--session", "s2")
         self.assertIn("no card for session s2", other.stderr)
         self.assertIn("D2", self.run_task("status", "--session", "s1").stdout)
 
@@ -731,7 +353,7 @@ class TestTask(unittest.TestCase):
         self.set_card()
         self.mark("D1", "clicked it")
         rewritten = self.run_task("card", "set", stdin=CARD.replace("on the report page", "on the summary page"))
-        self.assertIn("- [x] D1: the button downloads a CSV — [C1] clicked it", rewritten.stdout)
+        self.assertIn("- [x] D1: the button downloads a CSV — clicked it", rewritten.stdout)
 
     def test_SHOULD_reopen_items_when_the_goal_changes(self):
         self.set_card()
@@ -810,17 +432,14 @@ class TestTask(unittest.TestCase):
         self.assertIn("- answer briefly", first)
         self.assertEqual(self.hook("prompt", text="next"), {})
 
-    def test_SHOULD_ask_for_a_zoom_out_every_25_steps_and_after_compaction(self):
+    def test_SHOULD_reinject_preferences_after_compaction_without_zoom_out(self):
         self.set_card()
-        notes = [self.hook("tool", tool="Bash").get("note", "") for _ in range(25)]
-        self.assertEqual([i for i, note in enumerate(notes) if "zoom out" in note], [24])
+        notes = [self.hook("tool", tool="Bash").get("note", "") for _ in range(30)]
+        self.assertEqual([note for note in notes if note], [])
 
         instructions = self.hook("compact")["instructions"]
         self.assertIn("Goal: Add the export button", instructions)
-        note = self.hook("tool", tool="Bash")["note"]
-        self.assertIn("zoom out", note)
-        self.assertEqual(self.guard_counts()["zoom-out"], ["2", "-", "-", "-", "-"])
-        # The zoom-out after a mid-turn compaction must not consume the preference re-injection.
+        self.assertEqual(self.hook("tool", tool="Bash"), {})
         self.run_task("pref", "add", "Never mock the database")
         self.assertIn("Never mock the database", self.hook("prompt", text="go on")["context"])
 
@@ -829,8 +448,6 @@ class TestTask(unittest.TestCase):
         base = {"session_id": "s1", "cwd": str(self.repo)}
         prompt = self.hook("codex", **base, hook_event_name="UserPromptSubmit", prompt="go")
         self.assertIn("Goal:", prompt["hookSpecificOutput"]["additionalContext"])
-        # Codex runs UserPromptSubmit only for the user's own input, so the prompt is the user's words.
-        self.assertEqual(self.run_task("stance", "set", "start", "now", "--user", "go").returncode, 0)
 
         patch = "*** Begin Patch\n*** Update File: lib/other.py\n@@\n"
         post = self.hook(
@@ -864,7 +481,7 @@ class TestTask(unittest.TestCase):
         self.mark("d1", "ok")
         self.run_task("block", "D2", "--reason", "later")
         self.assertEqual(self.run_task("status").returncode, 0)
-        self.assertEqual(self.run_task("check", "D9", "--claim", "C1").returncode, 1)
+        self.assertEqual(self.run_task("check", "D9", "--evidence", "ok").returncode, 1)
 
     def test_SHOULD_leave_files_the_user_changed_before_the_turn_alone(self):
         self.set_card()
@@ -955,23 +572,23 @@ class TestTask(unittest.TestCase):
     def test_SHOULD_resolve_environment_session_for_item_updates(self):
         self.set_card()
         self.env["AGENT_TASK_SESSION"] = "other"
-        result = self.run_task("check", "D1", "--claim", "C1")
+        result = self.run_task("check", "D1", "--evidence", "ok")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("D1", self.run_task("status", "--session", "s1").stdout)
 
     def test_SHOULD_refuse_ambiguous_mutations_without_a_session(self):
         self.set_card()
         self.hook("prompt", session="s2", text="other task")
-        result = self.run_task("check", "D1", "--claim", "C1")
+        result = self.run_task("check", "D1", "--evidence", "ok")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--session", result.stderr)
 
     def test_SHOULD_keep_all_parallel_hook_updates(self):
         self.set_card()
         with ThreadPoolExecutor(max_workers=12) as pool:
-            list(pool.map(lambda _: self.hook("tool", tool="Read"), range(12)))
+            list(pool.map(lambda i: self.hook("tool", tool="Edit", paths=[f"src/f{i}.py"]), range(12)))
         state = json.loads(next(self.store.glob("*/state.json")).read_text())
-        self.assertEqual(state["turns"]["s1"]["steps"], 12)
+        self.assertEqual(len(state["turns"]["s1"]["touched"]), 12)
 
     def test_SHOULD_ignore_user_edits_between_prompt_and_read(self):
         self.set_card()
@@ -1675,7 +1292,6 @@ class TestTask(unittest.TestCase):
         self.assertIn("README.md", self.hook("tool", tool="eval", phase="complete", call_id="fast-job")["note"])
         self.hook("tool", tool="eval", phase="after", call_id="fast-job", background=True)
         state = json.loads(next(self.store.glob("*/state.json")).read_text())
-        self.assertEqual(state["turns"]["s1"]["steps"], 1)
         self.assertFalse(state["turns"]["s1"].get("background"))
 
     def test_SHOULD_complete_a_background_shell_by_its_task_id(self):
@@ -1737,9 +1353,9 @@ class TestTask(unittest.TestCase):
         self.assertEqual(self.hook("stop", answer="done"), {})
         self.run_task("scope", "add", "docs/x.md", "--reason", "the button needs a doc link")
         self.assertEqual(self.hook("stop", answer="done"), {})
-        # The rewrite still breaks the budget: it repeats the first fire without counting as one.
+        # The rewrite still ends with a question: it repeats the first fire without counting as one.
         for answer, fired, rewrite in (("first", True, False), ("rewrite", True, True), ("next turn", True, False)):
-            self.hook("evidence", answer=answer, format={"budget": fired}, rewrite=rewrite)
+            self.hook("evidence", answer=answer, format={"question": fired}, rewrite=rewrite)
 
         counts = self.guard_counts()
 
@@ -1747,7 +1363,7 @@ class TestTask(unittest.TestCase):
         self.assertEqual(counts["card-refusal"], ["1", "-", "-", "-", "-"])
         self.assertEqual(counts["scope-note"], ["1", "0", "1", "0", "0"])
         self.assertEqual(counts["stop-sendback"], ["1", "0", "1", "0", "0"])
-        self.assertEqual(counts["format:budget"], ["2", "0", "1", "0", "1"])
+        self.assertEqual(counts["format:question"], ["2", "0", "1", "0", "1"])
 
     def test_WHEN_findings_repeat_or_cross_handoffs_SHOULD_count_only_matching_resolutions(self):
         self.set_card()
@@ -1765,14 +1381,13 @@ class TestTask(unittest.TestCase):
         self.hook(
             "evidence", session="s3", findings=[{"anchor": "src/import.py:1", "concern": "Imports drop blank rows"}]
         )
-        claim = self.claim()
-        self.run_task("finding", "resolve", "F1", "--fixed", claim, "--session", "s1")
+        self.run_task("finding", "resolve", "F1", "--fixed", "handled empty export", "--session", "s1")
         # The card moves to s2, which resolves F2: the finding belongs to the card, not the session.
         self.run_task("handoff", "save", "review", "--session", "s1", stdin="State: F2 open\n")
         self.run_task("card", "clear", "--session", "s1")
         self.hook("prompt", text="continue review", session="s2")
         self.run_task("handoff", "resume", "review", "--session", "s2")
-        self.run_task("finding", "resolve", "F2", "--rejected", self.claim(session="s2"), "--session", "s2")
+        self.run_task("finding", "resolve", "F2", "--rejected", "header written at line 3", "--session", "s2")
         self.hook("evidence", session="s2", findings=[{"anchor": "src/export.py:2", "concern": "Empty exports crash"}])
 
         self.assertEqual(self.guard_counts()["review-finding"], ["3", "1", "0", "1", "1"])
@@ -1784,7 +1399,7 @@ class TestTask(unittest.TestCase):
             ("s4", "src/import.py:12", "Imports repeat the first row"),
         ):
             self.hook("evidence", session=session, findings=[{"anchor": anchor, "concern": concern}])
-        self.run_task("finding", "resolve", "F3", "--fixed", self.claim(session="s2"), "--session", "s2")
+        self.run_task("finding", "resolve", "F3", "--fixed", "fixed truncation", "--session", "s2")
 
         other = json.loads(self.run_task("card", "show", "--json", "--session", "s4").stdout)
         self.assertEqual(other["findings"][-1]["status"], "open")
@@ -1802,13 +1417,12 @@ class TestTask(unittest.TestCase):
     def test_WHEN_finding_persistence_fails_SHOULD_not_log_fire_or_resolution(self):
         self.set_card()
         self.hook("evidence", findings=[{"anchor": "src/export.py:2", "concern": "Empty exports crash"}])
-        claim = self.claim()
         stored = json.loads(self.run_task("card", "show", "--json", "--session", "s1").stdout)
         directory = next(self.store.glob("work-*"))
         permissions = directory.stat().st_mode & 0o777
         directory.chmod(0o555)
         try:
-            resolved = self.run_task("finding", "resolve", "F1", "--fixed", claim, "--session", "s1")
+            resolved = self.run_task("finding", "resolve", "F1", "--fixed", "added guard", "--session", "s1")
             self.assertNotEqual(resolved.returncode, 0)
             self.assertEqual(json.loads(self.run_task("card", "show", "--json", "--session", "s1").stdout), stored)
             self.assertEqual(self.guard_counts()["review-finding"], ["1", "0", "0", "0", "1"])
@@ -1825,7 +1439,7 @@ class TestTask(unittest.TestCase):
         finally:
             directory.chmod(permissions)
 
-        resolved = self.run_task("finding", "resolve", "F1", "--fixed", claim, "--session", "s1")
+        resolved = self.run_task("finding", "resolve", "F1", "--fixed", "added guard", "--session", "s1")
         self.assertEqual(resolved.returncode, 0, resolved.stderr)
         self.hook("evidence", findings=data["findings"])
         self.assertEqual(self.guard_counts()["review-finding"], ["2", "1", "0", "0", "1"])
@@ -1904,34 +1518,20 @@ class TestTask(unittest.TestCase):
     def handoff(self, *args: str, stdin: str = "", cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         return self.run_task("handoff", *args, stdin=stdin, cwd=cwd)
 
-    def test_WHEN_a_task_moves_to_a_new_session_SHOULD_restore_its_card_and_reopen_evidence_that_no_longer_holds(self):
+    def test_WHEN_a_task_moves_to_a_new_session_SHOULD_restore_its_card_and_item_statuses(self):
         self.set_card()
-        self.mark("D1")
-        kept = self.run_task(
-            "claim",
-            "add",
-            "README holds readme",
-            "--file",
-            f"{self.repo / 'README.md'}:1",
-            "--text",
-            "readme",
-            "--session",
-            "s1",
-        )
-        self.run_task("check", "D2", "--claim", json.loads(kept.stdout)["id"], "--session", "s1")
+        self.mark("D1", "button verified")
         saved = self.handoff("save", "export", "--session", "s1", stdin="Approvals: commit\nState: button added\n")
         self.assertEqual(saved.returncode, 0, saved.stderr)
-        self.proof.write_text("changed after the handoff\n")
         self.hook("prompt", text="continue export", session="s2")
 
         resumed = self.handoff("resume", "export", "--session", "s2")
 
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertIn("Approvals: commit", resumed.stdout)
-        self.assertIn("reopened D1;", resumed.stdout)
         card = json.loads(self.run_task("card", "show", "--json", "--session", "s2").stdout)
         self.assertEqual((card["goal"], card["session"]), ("Add the export button", "s2"))
-        self.assertEqual([item["status"] for item in card["done"]], ["open", "checked"])
+        self.assertEqual([item["status"] for item in card["done"]], ["checked", "open"])
         again = self.handoff("resume", "export", "--session", "s2")
         self.assertIn("already has a card", again.stderr)
 
@@ -2194,7 +1794,7 @@ class TestTaskHookLimits(unittest.TestCase):
     def test_guard_ledger_over_its_limit_keeps_the_newest_half(self):
         with mock.patch.object(self.task, "GUARD_LOG_LIMIT", 4000):
             for i in range(60):
-                self.task.log_guard("/w", "s1", "test", "format:budget", True, i)
+                self.task.log_guard("/w", "s1", "test", "format:question", True, i)
         path = self.base / "store" / "guards.jsonl"
         details = [json.loads(line)["detail"] for line in path.read_text().splitlines()]
 
@@ -2207,12 +1807,12 @@ class TestTaskHookLimits(unittest.TestCase):
         path.parent.mkdir(parents=True)
         path.write_bytes(b'{"time": 1, "caf\xc3\n' * 300)
         with mock.patch.object(self.task, "GUARD_LOG_LIMIT", 4000):
-            self.task.log_guard("/w", "s1", "test", "format:budget", True)
+            self.task.log_guard("/w", "s1", "test", "format:question", True)
 
         self.assertLessEqual(path.stat().st_size, 2000)
         code, out = self.run_main("guards")
         self.assertEqual(code, 0)
-        self.assertRegex(out, r"format:budget +1 ")
+        self.assertRegex(out, r"format:question +1 ")
         # The trim kept only the newest entry, so the report says it covers from that entry, not the last 30 days.
         kept = json.loads(path.read_bytes().splitlines()[-1])["time"]
         self.assertIn(time.strftime("since %Y-%m-%d %H:%M", time.localtime(kept)), out.splitlines()[0])

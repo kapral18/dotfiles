@@ -8,7 +8,7 @@ LLAMA_CPP_PORT="${LLAMA_CPP_PORT:-8080}"
 LLAMA_CPP_API_KEY="${LLAMA_CPP_API_KEY:-}"
 LLAMA_CPP_MODELS_PRESET="${LLAMA_CPP_MODELS_PRESET:-$HOME/.config/llama.cpp/models.ini}"
 LLAMA_CPP_GRACE_SECONDS="${LLAMA_CPP_GRACE_SECONDS:-600}"
-LLAMA_CPP_PRISM_ROOT="${LLAMA_CPP_PRISM_ROOT:-$HOME/.llama.cpp/prism}"
+LLAMA_CPP_HEAD_ROOT="${LLAMA_CPP_HEAD_ROOT:-$HOME/.llama.cpp/head}"
 LLAMA_CPP_SERVER_BIN="${LLAMA_CPP_SERVER_BIN:-}"
 
 base_url="http://${LLAMA_CPP_HOST}:${LLAMA_CPP_PORT}"
@@ -32,9 +32,8 @@ Subcommands:
   status                Show available models and router load state.
   load <model-id>...    Load one or more models.
   unload [id|--all]     Unload model(s). With --all, unload everything loaded.
-  build-prism [opts]    Build and install the PrismML llama.cpp fork server.
-                        Options: --tag <prism-tag> (default: newest prism-* tag),
-                        --force (rebuild even when the tag is already installed).
+  build-head [--force]  Build and install llama-server from ggml-org/llama.cpp master;
+                        --force rebuilds an already installed commit.
   help                  Show this message.
 
 Environment:
@@ -44,13 +43,13 @@ Environment:
   LLAMA_CPP_MODELS_PRESET  Default: ~/.config/llama.cpp/models.ini
   LLAMA_CPP_LIFECYCLE_DIR  Default: ~/.local/state/llama-cpp/lifecycle
   LLAMA_CPP_GRACE_SECONDS  Default: 600. Use 0 for immediate shutdown.
-  LLAMA_CPP_PRISM_ROOT     Default: ~/.llama.cpp/prism. PrismML fork checkout
+  LLAMA_CPP_HEAD_ROOT      Default: ~/.llama.cpp/head. llama.cpp master checkout
                            ($root/llama.cpp) and installed binaries ($root/bin).
   LLAMA_CPP_SERVER_BIN     Explicit llama-server path or PATH name. Unset by default.
 
 Server binary resolution (serve and run):
   1. $LLAMA_CPP_SERVER_BIN when set
-  2. $LLAMA_CPP_PRISM_ROOT/bin/llama-server when it is an executable file
+  2. $LLAMA_CPP_HEAD_ROOT/bin/llama-server when it is an executable file
   3. llama-server from PATH (Homebrew llama.cpp)
 
 Examples:
@@ -58,10 +57,9 @@ Examples:
   ,llama-cpp run -- command args...
   ,llama-cpp status
   ,llama-cpp load nemotron-3.5
-  ,llama-cpp load qwen3.6-35b-a3b
+  ,llama-cpp load qwen3.8-27b
   ,llama-cpp unload --all
-  ,llama-cpp build-prism
-  ,llama-cpp build-prism --tag prism-b10687-5d80cff --force
+  ,llama-cpp build-head
 EOF
 }
 
@@ -76,12 +74,12 @@ cmd_run() {
     exit 1
   }
 
-  export LLAMA_CPP_HOST LLAMA_CPP_PORT LLAMA_CPP_API_KEY LLAMA_CPP_MODELS_PRESET LLAMA_CPP_GRACE_SECONDS LLAMA_CPP_PRISM_ROOT
+  export LLAMA_CPP_HOST LLAMA_CPP_PORT LLAMA_CPP_API_KEY LLAMA_CPP_MODELS_PRESET LLAMA_CPP_GRACE_SECONDS LLAMA_CPP_HEAD_ROOT
   exec python3 "$HOME/lib/,llama-cpp/lifecycle.py" run -- "$@"
 }
 
 cmd_stop() {
-  export LLAMA_CPP_HOST LLAMA_CPP_PORT LLAMA_CPP_API_KEY LLAMA_CPP_MODELS_PRESET LLAMA_CPP_GRACE_SECONDS LLAMA_CPP_PRISM_ROOT
+  export LLAMA_CPP_HOST LLAMA_CPP_PORT LLAMA_CPP_API_KEY LLAMA_CPP_MODELS_PRESET LLAMA_CPP_GRACE_SECONDS LLAMA_CPP_HEAD_ROOT
   exec python3 "$HOME/lib/,llama-cpp/lifecycle.py" stop "$@"
 }
 
@@ -100,11 +98,11 @@ fetch_models() {
   curl "${curl_args[@]}" --max-time 15 -f "${base_url}/models"
 }
 
-prism_server_bin() {
-  printf '%s\n' "${LLAMA_CPP_PRISM_ROOT}/bin/llama-server"
+head_server_bin() {
+  printf '%s\n' "${LLAMA_CPP_HEAD_ROOT}/bin/llama-server"
 }
 
-# Resolution order: LLAMA_CPP_SERVER_BIN, then the PrismML fork build, then PATH.
+# Resolution order: LLAMA_CPP_SERVER_BIN, then the llama.cpp master build, then PATH.
 resolve_server_bin() {
   if [[ -n "$LLAMA_CPP_SERVER_BIN" ]]; then
     if [[ "$LLAMA_CPP_SERVER_BIN" == */* ]]; then
@@ -122,10 +120,10 @@ resolve_server_bin() {
     return 1
   fi
 
-  local prism
-  prism=$(prism_server_bin)
-  if [[ -f "$prism" && -x "$prism" ]]; then
-    printf '%s\n' "$prism"
+  local head
+  head=$(head_server_bin)
+  if [[ -f "$head" && -x "$head" ]]; then
+    printf '%s\n' "$head"
     return 0
   fi
 
@@ -142,7 +140,7 @@ cmd_serve() {
   server_bin=$(resolve_server_bin) || {
     echo "Error: no llama-server executable found. Tried:" >&2
     echo "       1. LLAMA_CPP_SERVER_BIN=${LLAMA_CPP_SERVER_BIN:-<unset>}" >&2
-    echo "       2. $(prism_server_bin) (build it with ',llama-cpp build-prism')" >&2
+    echo "       2. $(head_server_bin) (build it with ',llama-cpp build-head')" >&2
     echo "       3. llama-server on PATH (expected via Brewfile: brew \"llama.cpp\")" >&2
     exit 127
   }
@@ -157,6 +155,7 @@ cmd_serve() {
     --host "$LLAMA_CPP_HOST" \
     --port "$LLAMA_CPP_PORT" \
     --models-preset "$LLAMA_CPP_MODELS_PRESET" \
+    --models-max 1 \
     "$@"
 }
 
@@ -290,27 +289,13 @@ cmd_unload() {
   [[ $failures -eq 0 ]] || exit 1
 }
 
-LLAMA_CPP_PRISM_REPO="${LLAMA_CPP_PRISM_REPO:-https://github.com/PrismML-Eng/llama.cpp}"
+LLAMA_CPP_HEAD_REPO="https://github.com/ggml-org/llama.cpp"
 
-cmd_build_prism() {
-  local tag=""
+cmd_build_head() {
   local force=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --tag)
-        [[ $# -ge 2 ]] || {
-          echo "Error: --tag requires a value" >&2
-          exit 1
-        }
-        tag="$2"
-        shift
-        ;;
-      --tag=*) tag="${1#--tag=}" ;;
       -f | --force) force=1 ;;
-      -*)
-        echo "Unknown option: $1" >&2
-        exit 1
-        ;;
       *)
         echo "Unknown argument: $1" >&2
         exit 1
@@ -322,70 +307,59 @@ cmd_build_prism() {
   local dep
   for dep in git cmake; do
     command -v "$dep" > /dev/null 2>&1 || {
-      echo "Error: $dep is required to build the PrismML fork (brew install $dep)" >&2
+      echo "Error: $dep is required to build llama.cpp (brew install $dep)" >&2
       exit 127
     }
   done
 
-  local src="${LLAMA_CPP_PRISM_ROOT}/llama.cpp"
+  local src="${LLAMA_CPP_HEAD_ROOT}/llama.cpp"
   local build="${src}/build"
-  local bin_dir="${LLAMA_CPP_PRISM_ROOT}/bin"
-  local tag_file="${bin_dir}/.tag"
+  local bin_dir="${LLAMA_CPP_HEAD_ROOT}/bin"
+  local rev_file="${bin_dir}/.rev"
   local server_bin
-  server_bin=$(prism_server_bin)
+  server_bin=$(head_server_bin)
 
-  if [[ -d "$src/.git" ]]; then
-    echo "Fetching tags in $src"
-    git -C "$src" fetch --tags --prune
-  else
-    echo "Cloning $LLAMA_CPP_PRISM_REPO into $src"
-    mkdir -p "$LLAMA_CPP_PRISM_ROOT"
-    git clone "$LLAMA_CPP_PRISM_REPO" "$src"
+  if [[ ! -d "$src/.git" ]]; then
+    echo "Cloning $LLAMA_CPP_HEAD_REPO into $src"
+    mkdir -p "$LLAMA_CPP_HEAD_ROOT"
+    git clone --quiet "$LLAMA_CPP_HEAD_REPO" "$src"
+  fi
+  git -C "$src" fetch --quiet origin master
+  git -C "$src" checkout --quiet --detach FETCH_HEAD
+
+  local rev
+  rev=$(git -C "$src" rev-parse --short=12 HEAD)
+  if [[ $force -eq 0 && -f "$rev_file" && -x "$server_bin" && "$(cat "$rev_file")" == "$rev" ]]; then
+    echo "up to date ($rev)"
+    exit 0
   fi
 
-  if [[ -z "$tag" ]]; then
-    tag=$(git -C "$src" tag --list 'prism-*' --sort=-creatordate | head -n 1)
-    [[ -n "$tag" ]] || {
-      echo "Error: no prism-* tag found in $src" >&2
-      exit 1
-    }
-  fi
-
-  if [[ $force -eq 0 && -f "$tag_file" && -x "$server_bin" ]]; then
-    if [[ "$(cat "$tag_file")" == "$tag" ]]; then
-      echo "up to date (${tag})"
-      exit 0
-    fi
-  fi
-
-  echo "Building PrismML llama.cpp ${tag}"
-  git -C "$src" checkout --quiet "$tag"
+  echo "Building llama.cpp master $rev"
   cmake -B "$build" -S "$src" \
     -DCMAKE_BUILD_TYPE=Release \
     -DLLAMA_BUILD_TESTS=OFF \
     -DLLAMA_BUILD_EXAMPLES=OFF \
     -DLLAMA_BUILD_TOOLS=ON \
-    -DLLAMA_CURL=ON
+    -DBUILD_SHARED_LIBS=OFF
   cmake --build "$build" -j --target llama-server llama-cli llama-bench
 
   mkdir -p "$bin_dir"
-  local artifact
+  local artifact staged
   for artifact in llama-server llama-cli llama-bench; do
     [[ -f "$build/bin/$artifact" ]] || {
       echo "Error: build did not produce $build/bin/$artifact" >&2
       exit 1
     }
-    cp "$build/bin/$artifact" "$bin_dir/$artifact"
-  done
-  local library
-  for library in "$build"/bin/lib*.dylib "$build"/bin/lib*.so; do
-    if [[ -f "$library" ]]; then
-      cp "$library" "$bin_dir/"
+    # Atomic rename gives a fresh inode so macOS does not invalidate a running binary's vnode code signature.
+    staged=$(mktemp "$bin_dir/.${artifact}.XXXXXX")
+    if ! cp -p "$build/bin/$artifact" "$staged" || ! mv -f "$staged" "$bin_dir/$artifact"; then
+      rm -f "$staged"
+      exit 1
     fi
   done
 
-  printf '%s\n' "$tag" > "$tag_file"
-  echo "Installed ${tag} into ${bin_dir}"
+  printf '%s\n' "$rev" > "$rev_file"
+  echo "Installed llama.cpp master $rev into $bin_dir"
   "$server_bin" --version
 }
 
@@ -399,7 +373,7 @@ case "$subcommand" in
   status) cmd_status ;;
   load) cmd_load "$@" ;;
   unload) cmd_unload "$@" ;;
-  build-prism) cmd_build_prism "$@" ;;
+  build-head) cmd_build_head "$@" ;;
   help | -h | --help) show_usage ;;
   *)
     echo "Unknown subcommand: $subcommand" >&2

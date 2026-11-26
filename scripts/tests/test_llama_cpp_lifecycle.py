@@ -473,9 +473,9 @@ class TestLlamaCppServerBinaryResolution(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
-        self.prism_root = self.root / "prism"
-        (self.prism_root / "bin").mkdir(parents=True)
-        self.prism_server = self.prism_root / "bin/llama-server"
+        self.head_root = self.root / "head"
+        (self.head_root / "bin").mkdir(parents=True)
+        self.head_server = self.head_root / "bin/llama-server"
         self.path_dir = self.root / "path"
         self.path_dir.mkdir()
         self.path_server = self.path_dir / "llama-server"
@@ -487,7 +487,7 @@ class TestLlamaCppServerBinaryResolution(unittest.TestCase):
 
     def config(self, **overrides: str) -> object:
         environment = {
-            "LLAMA_CPP_PRISM_ROOT": str(self.prism_root),
+            "LLAMA_CPP_HEAD_ROOT": str(self.head_root),
             "PATH": str(self.path_dir),
             **overrides,
         }
@@ -496,25 +496,25 @@ class TestLlamaCppServerBinaryResolution(unittest.TestCase):
                 os.environ.pop("LLAMA_CPP_SERVER_BIN", None)
             return LIFECYCLE_MODULE.Config.from_environment()
 
-    def test_SHOULD_prefer_an_explicit_server_binary_over_the_prism_build(self) -> None:
+    def test_SHOULD_prefer_an_explicit_server_binary_over_the_head_build(self) -> None:
         explicit = self.root / "explicit-llama-server"
         self._make_executable(explicit)
-        self._make_executable(self.prism_server)
+        self._make_executable(self.head_server)
         self._make_executable(self.path_server)
         config = self.config(LLAMA_CPP_SERVER_BIN=str(explicit))
 
         with mock.patch.dict(os.environ, {"PATH": str(self.path_dir)}, clear=False):
             self.assertEqual(str(explicit), LIFECYCLE_MODULE.resolved_server_binary(config))
 
-    def test_SHOULD_prefer_the_prism_build_when_no_explicit_binary_is_set(self) -> None:
-        self._make_executable(self.prism_server)
+    def test_SHOULD_prefer_the_head_build_when_no_explicit_binary_is_set(self) -> None:
+        self._make_executable(self.head_server)
         self._make_executable(self.path_server)
         config = self.config()
 
         with mock.patch.dict(os.environ, {"PATH": str(self.path_dir)}, clear=False):
-            self.assertEqual(str(self.prism_server), LIFECYCLE_MODULE.resolved_server_binary(config))
+            self.assertEqual(str(self.head_server), LIFECYCLE_MODULE.resolved_server_binary(config))
 
-    def test_SHOULD_fall_back_to_path_when_the_prism_build_is_absent(self) -> None:
+    def test_SHOULD_fall_back_to_path_when_the_head_build_is_absent(self) -> None:
         self._make_executable(self.path_server)
         config = self.config()
 
@@ -530,7 +530,7 @@ class TestLlamaCppServerBinaryResolution(unittest.TestCase):
 
         message = str(raised.exception)
         self.assertIn("LLAMA_CPP_SERVER_BIN", message)
-        self.assertIn(str(self.prism_server), message)
+        self.assertIn(str(self.head_server), message)
         self.assertIn("PATH", message)
 
 

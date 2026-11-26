@@ -62,7 +62,7 @@
   "permissions": {
     "defaultMode": "bypassPermissions"
   },
-  "model": "claude-opus-5-5",
+  "model": "fable",
   "advisorModel": "opus",
   "effortLevel": "medium",
   "autoCompactWindow": 600000,
@@ -82,7 +82,7 @@
       "autoCompactWindow": 600000
     },
     "claude-fable-5-2": {
-      "effortLevel": "xhigh",
+      "effortLevel": "medium",
       "autoCompactWindow": 1000000
     }
   },

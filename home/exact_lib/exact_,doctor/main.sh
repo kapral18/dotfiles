@@ -305,6 +305,7 @@ check_editors_ai() {
   local -a ai_checks=(
     "claude:Claude Code"
     "codex:OpenAI Codex"
+    "agy:Antigravity CLI"
   )
   for entry in "${ai_checks[@]}"; do
     local cmd="${entry%%:*}"
@@ -418,6 +419,8 @@ check_ai_configs() {
     "$HOME/.claude/settings.json:claude:Claude Code settings"
     "$HOME/.claude.json:claude:Claude Code MCP"
     "$HOME/.codex/config.toml:codex:Codex config"
+    "$HOME/.gemini/config/mcp_config.json:agy:Antigravity MCP"
+    "$HOME/.gemini/config/hooks.json:agy:Antigravity hooks"
     "$HOME/.pi/agent/settings.json:pi:Pi settings"
     "$HOME/.pi/agent/mcp.json:pi:Pi MCP"
     "$HOME/.pi/agent/models.json:pi:Pi models"

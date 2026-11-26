@@ -24,9 +24,6 @@ Do not add explanations, no prose, no markdown wrappers, no JSON, and no extra t
 local SYSTEM_MESSAGE =
   "You are a conventional commit message specialist. Classify the header by the most meaningful behavior change, not by file paths. Use docs only for documentation-only diffs. Return only valid commit message text in the requested format. Do not include reasoning."
 
-local GEMINI_DEFAULT_MODEL = "gemini-flash-latest"
--- gemini-flash-latest tracks Gemini 3.6 Flash: input 1,048,576 / output 65,536.
-local GEMINI_DEFAULT_MAX_OUTPUT_TOKENS = 65536
 local OPENROUTER_DEFAULT_MODEL = "z-ai/glm-5.3-flash"
 -- z-ai/glm-5.3-flash OpenRouter top-provider max completion (context_length 1048576).
 local OPENROUTER_MAX_OUTPUT_TOKENS = 131072
@@ -437,27 +434,6 @@ local function force_non_docs_header(text, diff)
   return table.concat(lines, "\n")
 end
 
-local function env_trim(name)
-  local v = os.getenv(name)
-  if not v then
-    return nil
-  end
-  v = v:gsub("^%s+", ""):gsub("%s+$", "")
-  if v == "" then
-    return nil
-  end
-  return v
-end
-
-local function env_number(name)
-  local v = env_trim(name)
-  if not v then
-    return nil
-  end
-  local n = tonumber(v)
-  return n
-end
-
 local function extract_commit_from_reasoning(text)
   if type(text) ~= "string" or text == "" then
     return nil
@@ -534,40 +510,6 @@ local providers = {
       return payload
     end,
     extract_path = { "choices", 1, "message", "content" },
-  },
-
-  gemini = {
-    url = function()
-      local base = "https://generativelanguage.googleapis.com"
-      local model = env_trim("GEMINI_MODEL") or GEMINI_DEFAULT_MODEL
-      return ("%s/v1beta/models/%s:generateContent?key=%s"):format(base, model, os.getenv("GEMINI_API_KEY") or "")
-    end,
-    required_env = { "GEMINI_API_KEY" },
-    timeout = 300,
-    headers = { "Content-Type: application/json" },
-    payload = function(diff)
-      local max_output_tokens = env_number("GEMINI_MAX_OUTPUT_TOKENS") or GEMINI_DEFAULT_MAX_OUTPUT_TOKENS
-
-      return {
-        systemInstruction = {
-          parts = {
-            { text = SYSTEM_MESSAGE },
-          },
-        },
-        contents = {
-          {
-            parts = {
-              { text = diff },
-            },
-          },
-        },
-        generationConfig = {
-          temperature = 0,
-          maxOutputTokens = max_output_tokens,
-        },
-      }
-    end,
-    extract_path = { "candidates", 1, "content", "parts", 1, "text" },
   },
 }
 
@@ -758,9 +700,6 @@ end
 
 M.summarize_commit_openrouter = function()
   summarize_with("openrouter")
-end
-M.summarize_commit_gemini = function()
-  summarize_with("gemini")
 end
 
 return M

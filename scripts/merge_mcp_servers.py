@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replace declared MCP servers while preserving valid Claude runtime settings."""
+"""Replace declared MCP servers while preserving a harness config's other runtime keys."""
 
 import json
 import os
@@ -8,9 +8,12 @@ import tempfile
 from pathlib import Path
 
 
-def _load_config(path: Path, label: str) -> dict:
+def _load_config(path: Path, label: str, *, allow_empty: bool = False) -> dict:
+    text = path.read_text(encoding="utf-8")
+    if allow_empty and not text.strip():
+        return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(text)
     except json.JSONDecodeError as err:
         raise ValueError(f"{label} config is not valid JSON at line {err.lineno}, column {err.colno}") from err
     if not isinstance(data, dict):
@@ -36,19 +39,17 @@ def _replace(target: Path, text: str, mode: int) -> None:
 
 def main():
     if len(sys.argv) != 3:
-        sys.exit("Usage: merge_claude_mcp.py <src_path> <target_path>")
+        sys.exit("Usage: merge_mcp_servers.py <src_path> <target_path>")
 
     src_path, target_path = Path(sys.argv[1]), Path(sys.argv[2]).resolve()
     desired = _load_config(src_path, "desired").get("mcpServers", {})
-    missing = False
     try:
-        data = _load_config(target_path, "live")
+        data = _load_config(target_path, "live", allow_empty=True)
         mode = target_path.stat().st_mode & 0o777
     except FileNotFoundError:
-        data, missing, mode = {}, True, 0o600
+        data, mode = {}, 0o600
 
-    current = data.get("mcpServers", {})
-    if current == desired and not missing:
+    if "mcpServers" in data and data["mcpServers"] == desired:
         sys.exit(0)
 
     data["mcpServers"] = desired

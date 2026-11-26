@@ -23,12 +23,6 @@ export default function (pi: ExtensionAPI) {
     },
   })
 
-  // Only typed text is the user's words: Pi marks an extension's sendUserMessage with source `extension`.
-  pi.on("input", async (event, ctx) => {
-    if (event.source === "extension") return
-    await task("user", { text: event.text }, ctx)
-  })
-
   // The checkpoint carries the card and preferences; correction notes ride with each user prompt, typed or sent by an extension.
   pi.on("before_agent_start", async (event, ctx) => {
     latest = undefined
@@ -50,7 +44,7 @@ export default function (pi: ExtensionAPI) {
     return { messages: projectCheckpoint(event.messages, checkpoint) }
   })
 
-  // The first file edit without a card is refused once; the step is counted after the call.
+  // The first file edit without a card is refused once; scope notes follow the result.
   pi.on("tool_call", async (event, ctx) => {
     const paths = writePaths(event.toolName, event.input as Record<string, unknown>)
     if (!paths && !isShellTool(event.toolName)) return
@@ -58,14 +52,14 @@ export default function (pi: ExtensionAPI) {
     if (deny) return { block: true, reason: deny }
   })
 
-  // Scope and zoom-out notes follow the result the model reads.
+  // Scope notes follow the result the model reads.
   pi.on("tool_result", async (event, ctx) => {
     const paths = writePaths(event.toolName, event.input)
     const { note } = await task("tool", { tool: event.toolName, paths: paths ?? [], write: paths !== undefined, phase: "after", call_id: event.toolCallId }, ctx)
     if (note) return { content: [...event.content, { type: "text" as const, text: note }] }
   })
 
-  // Pi's compaction takes no extra instructions: the flag makes the next tool call show the card again.
+  // Pi's compaction takes no extra instructions: the flag makes the next prompt re-inject preferences.
   pi.on("session_before_compact", async (_event, ctx) => {
     latest = undefined
     await task("compact", {}, ctx)

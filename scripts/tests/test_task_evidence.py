@@ -1,4 +1,4 @@
-"""Citation checks distinguish report claims from Markdown examples."""
+"""Markdown-aware report extraction and review finding tracking in `,task`."""
 
 from __future__ import annotations
 
@@ -13,49 +13,55 @@ SPEC.loader.exec_module(evidence)
 
 
 class TestReportEvidence(unittest.TestCase):
-    def test_WHEN_examples_are_nested_SHOULD_ignore_their_claims(self):
+    def test_WHEN_examples_are_nested_SHOULD_ignore_quoted_and_fenced_sections(self):
         cases = (
-            "- Example:\n\n    ```md\n    Checked: sample [C999]\n    ```",
-            "- Outer\n  1. Example:\n\n      ~~~\n      Checked: sample [C999]\n      ~~~",
-            "- ```md\n  Checked: sample [C999]\n  ```",
-            "> Quoted paragraph.\nChecked: sample [C999]",
-            "- Quote:\n\n  > Quoted paragraph.\n  Checked: sample [C999]",
+            "- Example:\n\n    ```md\n    Open: sample blocker\n    ```",
+            "- Outer\n  1. Example:\n\n      ~~~\n      Open: sample blocker\n      ~~~",
+            "- ```md\n  Open: sample blocker\n  ```",
+            "> Quoted paragraph.\nOpen: sample blocker",
+            "- Quote:\n\n  > Quoted paragraph.\n  Open: sample blocker",
         )
         for answer in cases:
             with self.subTest(answer=answer):
-                self.assertEqual(evidence.check_answer({"claims": [], "done": []}, answer, []), [])
+                self.assertEqual(list(evidence.report_items(answer)), [])
 
     def test_WHEN_a_paragraph_follows_a_report_item_SHOULD_not_join_it(self):
-        answer = "Decision needed: none\n\nRejected F2: the header exists at src/a.py:3."
-        self.assertEqual(evidence.check_answer({"claims": [], "done": []}, answer, []), [])
         items = list(evidence.report_items("Open:\n- Nothing exercises the Windows path; no Windows host.\n\nDone."))
         self.assertEqual(items, [("Open", "Nothing exercises the Windows path; no Windows host.")])
         items = list(evidence.report_items("Open: none\n\nChecked the logs and nothing else changed."))
         self.assertEqual(items, [("Open", "none")])
 
-    def test_WHEN_an_example_ends_SHOULD_check_the_following_real_claim(self):
+    def test_WHEN_an_example_ends_SHOULD_extract_the_following_real_section(self):
         cases = (
-            "- ```md\n  Checked: sample [C888]\n  ```\n\nChecked: actual [C999]",
-            "- ```md\n  Checked: sample [C888]\nChecked: actual [C999]",
-            "> Quoted paragraph.\nChecked: sample [C888]\n\nChecked: actual [C999]",
-            "> ```md\n> Checked: sample [C888]\nChecked: actual [C999]",
-            "> <div>\nChecked: actual [C999]",
-            "> <!--\nChecked: actual [C999]",
+            "- ```md\n  Open: sample\n  ```\n\nOpen: real blocker",
+            "- ```md\n  Open: sample\nOpen: real blocker",
+            "> Quoted paragraph.\nOpen: sample\n\nOpen: real blocker",
+            "> ```md\n> Open: sample\nOpen: real blocker",
+            "> <div>\nOpen: real blocker",
+            "> <!--\nOpen: real blocker",
         )
         for answer in cases:
             with self.subTest(answer=answer):
-                self.assertEqual(evidence.check_answer({"claims": [], "done": []}, answer, []), ["unknown C999"])
+                self.assertEqual(list(evidence.report_items(answer)), [("Open", "real blocker")])
 
-    def test_WHEN_a_report_contains_only_an_example_SHOULD_require_real_evidence(self):
-        answer = "Checked:\n- ```md\n  - sample [C999]\n  ```"
-        self.assertEqual(
-            evidence.check_answer({"claims": [], "done": []}, answer, []),
-            ["Checked: each item needs a [C<n>] citation: "],
+    def test_WHEN_a_report_is_a_list_item_SHOULD_extract_its_bullets(self):
+        answer = "- Decision needed:\n  - Keep CSV or add XLSX?"
+        self.assertEqual(list(evidence.report_items(answer)), [("Decision needed", "Keep CSV or add XLSX?")])
+
+    def test_WHEN_findings_are_resolved_SHOULD_require_note_suppress_repeats_and_allow_quoted_reopen(self):
+        card: dict = {}
+        first = evidence.remember_findings(card, [{"anchor": "a.py:1", "concern": "missing guard"}])
+        self.assertEqual([f["id"] for f in first], ["F1"])
+        with self.assertRaises(ValueError):
+            evidence.resolve_finding(card, "F1", "   ", "fixed")
+        resolved = evidence.resolve_finding(card, "F1", "added guard in a.py:1; tests pass", "fixed")
+        self.assertEqual((resolved["status"], resolved["note"]), ("fixed", "added guard in a.py:1; tests pass"))
+        self.assertEqual(evidence.remember_findings(card, [{"anchor": "a.py:1", "concern": "missing guard"}]), [])
+        reopened = evidence.remember_findings(
+            card, [{"anchor": "a.py:1", "concern": "missing guard", "quote": "AssertionError at a.py:1"}]
         )
-
-    def test_WHEN_a_report_is_a_list_item_SHOULD_check_its_citation(self):
-        answer = "- Checked:\n  - actual [C999]"
-        self.assertEqual(evidence.check_answer({"claims": [], "done": []}, answer, []), ["unknown C999"])
+        self.assertEqual([f["id"] for f in reopened], ["F2"])
+        self.assertEqual(reopened[0]["quote"], "AssertionError at a.py:1")
 
 
 if __name__ == "__main__":

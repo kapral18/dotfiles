@@ -41,7 +41,7 @@ class Config:
     api_key: str
     preset: Path
     server_bin: str
-    prism_root: Path
+    head_root: Path
     root: Path
     grace_seconds: int
 
@@ -72,10 +72,10 @@ class Config:
                 )
             ).expanduser(),
             server_bin=os.environ.get("LLAMA_CPP_SERVER_BIN", ""),
-            prism_root=Path(
+            head_root=Path(
                 os.environ.get(
-                    "LLAMA_CPP_PRISM_ROOT",
-                    str(home / ".llama.cpp/prism"),
+                    "LLAMA_CPP_HEAD_ROOT",
+                    str(home / ".llama.cpp/head"),
                 )
             ).expanduser(),
             root=Path(
@@ -223,7 +223,7 @@ def prune_and_count_leases(namespace: Path) -> int:
 
 
 def resolved_server_binary(config: Config) -> str:
-    """Prefer an explicit binary, then the PrismML fork build, then PATH."""
+    """Prefer an explicit binary, then the llama.cpp master build, then PATH."""
 
     if config.server_bin:
         if os.path.sep in config.server_bin:
@@ -236,9 +236,9 @@ def resolved_server_binary(config: Config) -> str:
                 return found
         raise LifecycleError(f"llama-server executable not found: {config.server_bin}")
 
-    prism_binary = config.prism_root / "bin/llama-server"
-    if prism_binary.is_file() and os.access(prism_binary, os.X_OK):
-        return str(prism_binary)
+    head_binary = config.head_root / "bin/llama-server"
+    if head_binary.is_file() and os.access(head_binary, os.X_OK):
+        return str(head_binary)
 
     found = shutil.which("llama-server")
     if found:
@@ -246,7 +246,7 @@ def resolved_server_binary(config: Config) -> str:
 
     raise LifecycleError(
         "llama-server executable not found; tried LLAMA_CPP_SERVER_BIN (unset), "
-        f"{prism_binary} (build it with ',llama-cpp build-prism'), "
+        f"{head_binary} (build it with ',llama-cpp build-head'), "
         "and llama-server on PATH"
     )
 
@@ -281,6 +281,8 @@ def start_owned_router(config: Config, owner_path: Path) -> None:
         str(config.port),
         "--models-preset",
         str(config.preset),
+        "--models-max",
+        "1",
     ]
     if config.api_key:
         command.extend(["--api-key", config.api_key])

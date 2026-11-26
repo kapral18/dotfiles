@@ -6,8 +6,7 @@ A card holds the goal, the agent's reading of the request, numbered `Done when`
 items, the `Scope` the task may touch, and what it leaves alone. The agent writes
 it with `,task card set`; harness adapters (Claude mod, Pi/OMP extension, Codex
 hooks) call `,task hook <event>` to inject it, flag edits outside
-`Scope`, prompt a zoom-out every few steps, and send a stop back while a
-`Done when` item is still open.
+`Scope`, and send a stop back while a `Done when` item is still open.
 
 State lives in `$AGENT_TASK_DIR` (default `~/.local/share/agent-tasks`): one
 directory per worktree with session-keyed cards and turn state, plus
@@ -35,7 +34,6 @@ from typing import Iterable
 
 import evidence
 
-ZOOM_EVERY = 25
 # A session that prompted within this many seconds may still be writing a card here.
 RECENT = 6 * 3600
 # A card set by hand (no session) is claimed by the first session that prompts within this many seconds.
@@ -364,9 +362,8 @@ def render(card: dict, *, full: bool = True, notes: bool = True, all_changes: bo
         for text in card.get("corrections", []):
             lines.append(f"User correction (verbatim): {text}")
         if all_changes:
-            for group in ("claims", "stances", "findings"):
-                for entry in card.get(group, []):
-                    lines.append(f"{entry['id']}: " + json.dumps(entry, ensure_ascii=False))
+            for entry in card.get("findings", []):
+                lines.append(f"{entry['id']}: " + json.dumps(entry, ensure_ascii=False))
     return "\n".join(lines)
 
 
@@ -519,20 +516,9 @@ CARD_RULE = (
 )
 
 
-def remember_words(task: Task, session: str, text: str) -> None:
-    """Keep words a person typed, for `stance set --user` where no Claude transcript exists."""
-    task.state.setdefault("user_messages", {}).setdefault(session, []).append(
-        {"id": f"prompt-{time.time_ns()}", "kind": "user", "time": time.time(), "text": text}
-    )
-
-
 def hook_prompt(task: Task, data: dict, harness: str) -> dict:
     session = task.session(data.get("session"))
     text = data.get("text") or ""
-    # Only words a person typed are evidence. The adapter marks those, so a synthetic
-    # prompt (an auto-continue after compaction, a plan, a reminder) never becomes the user's words.
-    if text and data.get("origin") == "human":
-        remember_words(task, session, text)
     sessions = {sid: seen for sid, seen in (task.state.get("sessions") or {}).items() if seen >= time.time() - RECENT}
     first = session not in sessions
     sessions[session] = time.time()
@@ -546,10 +532,8 @@ def hook_prompt(task: Task, data: dict, harness: str) -> dict:
         task.state[key] = {sid: value for sid, value in (task.state.get(key) or {}).items() if sid in kept}
     turn = task.turn(session)
     compacted = turn.pop("compacted_prefs", False)
-    # A prompt starts a turn: the card it renders covers a pending zoom-out, and without a card there is nothing to zoom to.
-    turn.pop("compacted_zoom", None)
     # Shell snapshots belong to individual calls; a prompt starts a new turn's attribution.
-    turn.update(continues=0, last_unmet=None, steps=0, pending={}, until_stop={}, touched=[], originals={}, wrote=False)
+    turn.update(continues=0, last_unmet=None, pending={}, until_stop={}, touched=[], originals={}, wrote=False)
     parts: list[str] = []
     # Notes are what a projected checkpoint (Pi) does not already carry: the card and preferences ride in it.
     notes: list[str] = []
@@ -696,27 +680,14 @@ def hook_tool(task: Task, data: dict, harness: str) -> dict:
                 "intent-guard: " + ", ".join(outside[:20]) + " is outside the card's `Scope:`. "
                 'If the Goal or a defect in the change\'s impact (§3 step 1) needs it, record why with `,task scope add <path> --reason "..."`; if not, undo your change.'
             )
-    steps = int(turn.get("steps", 0)) + (0 if before or complete else 1)
-    if card and not before and not complete and (steps >= ZOOM_EVERY or turn.get("compacted_zoom")):
-        steps = 0
-        turn.pop("compacted_zoom", None)
-        unmet = ", ".join(item["id"] for item in open_items(card)) or "none"
-        log_guard(where(task), session, harness, "zoom-out", True)
-        notes.append(
-            "intent-guard: zoom out. Re-read the card below. In one line, say whether the current work still serves the Goal "
-            f"and what is left (open: {unmet}). If you drifted, say so and change course. "
-            "If what you learned shows the Goal or the ask itself is off, tell the user with the evidence.\n"
-            + render(card)
-        )
-    turn["steps"] = steps
     task.save_state()
     return {"note": "\n\n".join(notes)} if notes else {}
 
 
 def hook_compact(task: Task, data: dict, harness: str) -> dict:
     session = task.session(data.get("session"))
-    # Each consumer clears its own flag: the next prompt re-injects preferences, the next tool call asks for a zoom-out.
-    task.turn(session).update(compacted_prefs=True, compacted_zoom=True)
+    # The next prompt re-injects saved preferences after compaction.
+    task.turn(session).update(compacted_prefs=True)
     task.save_state()
     card = task.card_for(session)
     if not card:
@@ -835,7 +806,7 @@ def stop_check(task: Task, session: str, harness: str, turn: dict, card: dict) -
             "or fixes a defect in the change's impact (§3 step 1); or a §3 step 7 cleanup k-cleanup allows; "
             "never a §5 action §5 does not allow, a live check §3 step 4 keeps for the user's ask, "
             "or a step the user asked you to ask about first), then mark it with "
-            "`,task check <id> --claim C<n>` using a verified claim. "
+            '`,task check <id> --evidence "<command and result>"`. '
             "For one you cannot do now (it waits on a user decision or a blocker), "
             'run `,task block <id> --reason "..."` and list it under `Open:` or `Decision needed:` with that id.'
         )
@@ -849,15 +820,6 @@ def stop_check(task: Task, session: str, harness: str, turn: dict, card: dict) -
     return {"block": "\n".join(lines)}
 
 
-def evidence_records(task: Task) -> list[dict]:
-    records = evidence.observations(task.session_id)
-    # Claude's transcript carries each prompt's origin; the other harnesses' adapters
-    # mark the prompts a person typed, and only those were kept.
-    if not records:
-        records = task.state.get("user_messages", {}).get(task.session_id, [])
-    return records
-
-
 def hook_evidence(task: Task, data: dict, harness: str) -> dict:
     session = task.session_id
     answer = data.get("answer", "")
@@ -869,9 +831,8 @@ def hook_evidence(task: Task, data: dict, harness: str) -> dict:
         for kind, fired in (data.get("format") or {}).items():
             log_guard(where(task), session, harness, f"format:{kind}", bool(fired), **unsent)
     card = require_card(task)
-    records = evidence_records(task)
     known = {finding["id"] for finding in card.get("findings", [])}
-    concerns = evidence.remember_findings(card, candidates, records)
+    concerns = evidence.remember_findings(card, candidates)
     identity = card_key(card)
     task.save_card()
     for finding in concerns:
@@ -886,13 +847,9 @@ def hook_evidence(task: Task, data: dict, harness: str) -> dict:
                 card=identity,
                 finding=finding_key(finding),
             )
-    problems = evidence.check_answer(card, answer, records)
-    if answer and not candidates:
-        log_guard(where(task), session, harness, "citation", bool(problems), len(problems), **unsent)
     return {
-        "card": evidence.context(card, records),
+        "card": card,
         "findings": concerns,
-        "problems": problems,
     }
 
 
@@ -901,21 +858,6 @@ def hook_checkpoint(task: Task, data: dict, harness: str) -> dict:
     card = task.card_for(task.session(data.get("session")))
     if not card:
         return {"context": ""}
-    current = evidence.context(card, evidence_records(task))
-    stances = {entry["key"]: entry for entry in card.get("stances", [])}
-    claims = []
-    for claim in current["claims"]:
-        source = claim["source"]
-        pointer = {key: value for key, value in source.items() if key in ("kind", "path", "line", "id", "reason")}
-        claims.append(
-            {
-                "id": claim["id"],
-                "claim": claim["text"],
-                "source": pointer,
-                "provenance_matches": claim["verified"],
-                **({"reason": claim["reason"]} if not claim["verified"] else {}),
-            }
-        )
     checkpoint = {
         "task": {
             key: card.get(key, [])
@@ -923,17 +865,15 @@ def hook_checkpoint(task: Task, data: dict, harness: str) -> dict:
         },
         "preferences": [entry["text"] for entry in preferences(task)],
         "latest_review": card.get("reviews", [])[-1:] or [],
-        "decisions": list(stances.values()),
         # Resolutions stay visible so a reviewer can reconcile a repeated finding.
         "findings": card.get("findings", []),
-        "claims": claims,
     }
     return {
         "context": (
             "Current task checkpoint. Follow the goal; update the card when the user changes it. "
-            "Save lasting user preferences with ,task pref add. Provenance matching is not proof of a claim. "
+            "Save lasting user preferences with ,task pref add. "
             "Review findings remain eligible throughout the existing review/fix loop. "
-            f"Full ledger and review history: ,task card show --json --session {card['session']}.\n"
+            f"Full card and review history: ,task card show --json --session {card['session']}.\n"
             + json.dumps(checkpoint, ensure_ascii=False, separators=(",", ":"))
         )
     }
@@ -946,15 +886,6 @@ def hook_sentback(task: Task, data: dict, harness: str) -> dict:
     return {}
 
 
-def hook_user(task: Task, data: dict, harness: str) -> dict:
-    """The user's own words from Pi's and OMP's `input` event, the one that tells typed text from an extension's."""
-    text = data.get("text") or ""
-    if text:
-        remember_words(task, task.session(data.get("session")), text)
-        task.save_state()
-    return {}
-
-
 HOOKS = {
     "prompt": hook_prompt,
     "tool": hook_tool,
@@ -962,7 +893,6 @@ HOOKS = {
     "stop": hook_stop,
     "evidence": hook_evidence,
     "checkpoint": hook_checkpoint,
-    "user": hook_user,
     "sentback": hook_sentback,
 }
 
@@ -972,8 +902,7 @@ def native_event(data: dict, harness: str) -> list[tuple[str, dict]]:
     name = data.get("hook_event_name", "")
     session = str(data.get("session_id") or "")
     if name == "UserPromptSubmit":
-        # Codex runs this hook only for the user's own input (core hook_runtime: TurnInput::UserInput).
-        return [("prompt", {"session": session, "text": data.get("prompt", ""), "origin": "human"})]
+        return [("prompt", {"session": session, "text": data.get("prompt", "")})]
     if name == "SessionStart":
         return [("compact" if data.get("source") == "compact" else "start", {"session": session})]
     if name in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
@@ -1052,7 +981,7 @@ def native_result(task: Task, event: str, payload: dict, harness: str) -> dict:
     if event == "start":
         return hook_prompt(task, {**payload, "text": ""}, harness)
     if event == "compact":
-        # The harness reports compaction once it is done: the preferences and card come back here, so no zoom-out repeats them.
+        # The harness reports compaction once it is done: the preferences and card come back here.
         card = task.card_for(task.session(payload.get("session")))
         parts = []
         prefs = preferences(task)
@@ -1064,12 +993,12 @@ def native_result(task: Task, event: str, payload: dict, harness: str) -> dict:
             parts.append("The conversation was compacted. Intent card for this task (keep to it):\n" + render(card))
         return {"context": "\n\n".join(parts)} if parts else {}
     if event == "tool_after":
-        # The call already ran: the scope and zoom-out notes go back as context, never as a refusal.
+        # The call already ran: scope notes go back as context, never as a refusal.
         result = hook_tool(task, payload, harness)
         result.pop("deny", None)
         return result
     if event == "tool":
-        # PreToolUse only refuses the first uncarded edit; PostToolUse counts the step and adds the notes.
+        # PreToolUse only refuses the first uncarded edit; PostToolUse records touched paths and scope notes.
         result = hook_tool(task, payload, harness)
         result.pop("note", None)
         return result
@@ -1115,8 +1044,6 @@ def cmd_card_set(args: argparse.Namespace) -> int:
             prior = by_text.get(item["text"])
             if prior:
                 item.update(status=prior["status"], note=prior.get("note", ""))
-                if "claim" in prior:
-                    item["claim"] = prior["claim"]
     # A new goal archives the old goal's scope changes as a record; the new goal records its own.
     archived = old.get("scope_changes", []) if goal_changed else []
     card = {
@@ -1134,7 +1061,7 @@ def cmd_card_set(args: argparse.Namespace) -> int:
         "corrections": old.get("corrections", []) if old else [],
         "goal_history": (old.get("goal_history", []) if old else []) + ([old["goal"]] if goal_changed else []),
         "reviews": old.get("reviews", []) if old else [],
-        **{key: old.get(key, []) if old else [] for key in ("claims", "stances", "findings")},
+        "findings": old.get("findings", []) if old else [],
     }
     if archived:
         print(
@@ -1145,7 +1072,7 @@ def cmd_card_set(args: argparse.Namespace) -> int:
         )
     task.card = card
     task.save_card()
-    task.turn(session).update(continues=0, last_unmet=None, steps=0)
+    task.turn(session).update(continues=0, last_unmet=None)
     task.save_state()
     # The limit counts only what the agent wrote: no evidence notes, scope changes, or earlier goals.
     size = len(render(card, full=False, notes=False).encode())
@@ -1179,7 +1106,6 @@ def cmd_card_clear(args: argparse.Namespace) -> int:
     task.cards.pop(task.session_id, None)
     write_json(task.cards_path, task.cards)
     task.state.get("turns", {}).pop(task.session_id, None)
-    task.state.get("user_messages", {}).pop(task.session_id, None)
     task.save_state()
     return 0
 
@@ -1219,12 +1145,7 @@ def set_item(args: argparse.Namespace, status: str, note: str) -> int:
     wanted = args.id.upper()
     for item in card["done"]:
         if item["id"] == wanted:
-            if status == "checked":
-                claim, _ = evidence.verified_claim(card, args.claim, evidence_records(task))
-                item["claim"] = claim["id"]
-                note = f"[{claim['id']}] {claim['text']}"
-            else:
-                item.pop("claim", None)
+            item.pop("claim", None)
             item.update(status=status, note=note)
             card["updated"] = now()
             task.save_card()
@@ -1234,39 +1155,34 @@ def set_item(args: argparse.Namespace, status: str, note: str) -> int:
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    return set_item(args, "checked", "")
+    if not args.evidence.strip():
+        raise ValueError("evidence must not be empty")
+    return set_item(args, "checked", args.evidence.strip())
 
 
-def cmd_ledger(args: argparse.Namespace) -> int:
+def cmd_finding_resolve(args: argparse.Namespace) -> int:
     task = Task(Path.cwd(), args.session)
     card = require_card(task)
-    records = evidence_records(task)
-    if args.command == "claim":
-        entry = evidence.add_claim(card, args, records)
-    elif args.command == "stance":
-        entry = evidence.set_stance(card, args, records)
-    else:
-        entry = evidence.resolve_finding(
-            card,
-            args.id,
-            args.fixed or args.rejected,
-            "fixed" if args.fixed else "rejected",
-            records,
-        )
-        identity = card_key(card)
+    is_fixed = args.fixed is not None
+    entry = evidence.resolve_finding(
+        card,
+        args.id,
+        args.fixed if is_fixed else args.rejected,
+        "fixed" if is_fixed else "rejected",
+    )
+    identity = card_key(card)
     task.save_card()
-    if args.command == "finding":
-        log_guard(
-            where(task),
-            task.session_id,
-            "manual",
-            "review-finding",
-            False,
-            entry["id"],
-            resolution=entry["status"],
-            card=identity,
-            finding=finding_key(entry),
-        )
+    log_guard(
+        where(task),
+        task.session_id,
+        "manual",
+        "review-finding",
+        False,
+        entry["id"],
+        resolution=entry["status"],
+        card=identity,
+        finding=finding_key(entry),
+    )
     print(json.dumps(entry, ensure_ascii=False))
     return 0
 
@@ -1384,7 +1300,7 @@ def read_guards(days: int) -> tuple[list[dict], float]:
 
 # Guards whose every check is logged, fired or not: a fire is cleared when the session's next check of the same guard passes.
 def rechecked(guard: str) -> bool:
-    return guard in ("stop-sendback", "citation") or guard.startswith("format:")
+    return guard == "stop-sendback" or guard.startswith("format:")
 
 
 def counted(entry: dict) -> bool:
@@ -1675,23 +1591,9 @@ def cmd_handoff_resume(args: argparse.Namespace) -> int:
         return 0
     card = saved_card
     card.update(session=task.session_id, updated=now())
-    # Evidence is rechecked in this session: a claim that no longer verifies, such as a quote from the old transcript, reopens its item.
-    records = evidence_records(task)
-    reopened = []
-    for item in card["done"]:
-        if item["status"] != "checked":
-            continue
-        try:
-            evidence.verified_claim(card, item.get("claim", "missing claim"), records)
-        except ValueError:
-            item.pop("claim", None)
-            item.update(status="open", note="")
-            reopened.append(item["id"])
     task.card = card
     task.save_card()
     print(f"\n,task: the card is now session {task.session_id}'s.")
-    if reopened:
-        print(",task: reopened " + ", ".join(reopened) + "; their evidence does not verify in this session.")
     return 0
 
 
@@ -1725,8 +1627,8 @@ def build_parser() -> argparse.ArgumentParser:
         (
             "check",
             cmd_check,
-            "--claim",
-            "mark a Done-when item met, with a verified claim",
+            "--evidence",
+            "mark a Done-when item met, with its verification evidence",
         ),
         (
             "block",
@@ -1748,33 +1650,14 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--session", help=SESSION_HELP)
     status.set_defaults(func=cmd_status)
 
-    claim = sub.add_parser("claim", help="record a claim and its source").add_subparsers(required=True)
-    add = claim.add_parser("add")
-    add.add_argument("text", help="factual claim")
-    source = add.add_mutually_exclusive_group(required=True)
-    source.add_argument("--quote", help="exact text in this Claude session's tool result")
-    source.add_argument("--file", help="path:line for a current source line")
-    source.add_argument("--unknown", help="why the claim cannot be verified")
-    add.add_argument("--text", dest="line_text", help="exact line for --file")
-    add.add_argument("--session", help=SESSION_HELP)
-    add.set_defaults(func=cmd_ledger)
-    stance = sub.add_parser("stance", help="record a decision and its reason").add_subparsers(required=True)
-    set_stance = stance.add_parser("set")
-    set_stance.add_argument("key")
-    set_stance.add_argument("value")
-    reason = set_stance.add_mutually_exclusive_group(required=True)
-    reason.add_argument("--because", help="verified claim ID")
-    reason.add_argument("--user", help="verbatim user words")
-    set_stance.add_argument("--session", help=SESSION_HELP)
-    set_stance.set_defaults(func=cmd_ledger)
     finding = sub.add_parser("finding", help="resolve a stored review finding").add_subparsers(required=True)
     close = finding.add_parser("resolve")
     close.add_argument("id")
     resolution = close.add_mutually_exclusive_group(required=True)
-    resolution.add_argument("--fixed", help="verified claim ID proving the fix")
-    resolution.add_argument("--rejected", help="verified claim ID refuting the finding")
+    resolution.add_argument("--fixed", help="evidence proving the fix")
+    resolution.add_argument("--rejected", help="reason or evidence refuting the finding")
     close.add_argument("--session", help=SESSION_HELP)
-    close.set_defaults(func=cmd_ledger)
+    close.set_defaults(func=cmd_finding_resolve)
 
     scope = sub.add_parser("scope", help="extend or check the card's scope").add_subparsers(dest="scope", required=True)
     scope_add = scope.add_parser(

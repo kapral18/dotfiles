@@ -1,3 +1,7 @@
+# Google Antigravity terminal coding agent (`agy`)
+# https://antigravity.google/product/antigravity-cli
+cask "antigravity-cli"
+
 # OpenAI Codex desktop app (`Codex.app`); the cask is deprecated upstream and
 # the Codex CLI can also install the app with `codex app`
 # https://chatgpt.com/codex?app-landing-page=true
@@ -7,7 +11,9 @@ app_cask "codex-app", "Codex.app"
 # https://claude.com/download
 app_cask "claude", "Claude.app"
 
-# LLM inference in C/C++ with OpenAI/Anthropic-compatible llama-server
+# LLM inference in C/C++ with OpenAI/Anthropic-compatible llama-server; PATH fallback only.
+# The router prefers the master build from `,llama-cpp build-head`: `--HEAD` fails while the formula
+# fetch step still runs `cd tools/ui`, which master no longer has.
 # https://github.com/ggml-org/llama.cpp
 brew "llama.cpp"
 

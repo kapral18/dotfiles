@@ -6,8 +6,6 @@ n-predict = 262144
 n-gpu-layers = all
 flash-attn = on
 jinja = true
-cache-type-k = q8_0
-cache-type-v = q8_0
 reasoning = auto
 
 # Thinking off by default: non-thinking Nemotron is the one local tier on par with paid models for
@@ -22,24 +20,24 @@ top-p = 0.95
 min-p = 0.01
 load-on-startup = false
 
-# Hybrid thinking model; thinking uses the [*] auto default and inherits the 262144 [*] context.
-[qwen3.6-35b-a3b]
-model = {{ .chezmoi.homeDir }}/.llama.cpp/models/Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf
-mmproj = {{ .chezmoi.homeDir }}/.llama.cpp/models/Qwen3.6-35B-A3B-mmproj-F16.gguf
-temp = 1.0
-top-p = 0.95
+# Dense hybrid-thinking model; non-thinking by default like nemotron-3.5, with Unsloth instruct sampling.
+# A request's `chat_template_kwargs.enable_thinking` (and `reasoning_effort`: xhigh, medium, low) turns thinking on.
+[qwen3.8-27b]
+model = {{ .chezmoi.homeDir }}/.llama.cpp/models/Qwen3.8-27B-UD-Q4_K_XL.gguf
+mmproj = {{ .chezmoi.homeDir }}/.llama.cpp/models/Qwen3.8-27B-mmproj-F16.gguf
+reasoning = off
+temp = 0.7
+top-p = 0.80
 top-k = 20
 min-p = 0.00
 presence-penalty = 1.5
 repeat-penalty = 1.0
 load-on-startup = false
 
-# Same Qwen3.6-35B-A3B weights in the Unsloth instruct (non-thinking) profile:
-# reasoning forced off, temp 0.7, top-p 0.80, presence penalty 1.5.
-# The router loads presets on demand, so the two ids never occupy RAM together unless both are loaded.
-[qwen3.6-35b-a3b-instruct]
-model = {{ .chezmoi.homeDir }}/.llama.cpp/models/Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf
-mmproj = {{ .chezmoi.homeDir }}/.llama.cpp/models/Qwen3.6-35B-A3B-mmproj-F16.gguf
+# Huihui abliterated Qwen3.8-27B; same sampling and thinking default as qwen3.8-27b.
+[qwen3.8-27b-uncensored]
+model = {{ .chezmoi.homeDir }}/.llama.cpp/models/Huihui-Qwen3.8-27B-abliterated-UD-Q4_K_XL.gguf
+mmproj = {{ .chezmoi.homeDir }}/.llama.cpp/models/Huihui-Qwen3.8-27B-abliterated-mmproj-BF16.gguf
 reasoning = off
 temp = 0.7
 top-p = 0.80

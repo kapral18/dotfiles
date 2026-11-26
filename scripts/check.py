@@ -227,13 +227,17 @@ TEST_RULES: tuple[TestRule, ...] = (
         tests=("tests/test_install_custom_packages.py",),
     ),
     TestRule(
-        prefixes=("scripts/merge_claude_mcp.py",),
-        tests=("test_generate_mcp_configs.py",),
-    ),
-    TestRule(
         # The declared keys feed merge_claude_global_config.py; its test merges the real file.
         prefixes=("home/.chezmoidata/claude_global_config.json",),
         tests=("tests/test_merge_claude_global_config.py",),
+    ),
+    TestRule(
+        prefixes=(
+            "home/.chezmoidata/antigravity_hooks.json",
+            "home/dot_gemini/config/hooks/executable_stop-review.py",
+            "scripts/merge_antigravity_hooks.py",
+        ),
+        tests=("tests/test_antigravity_stop_review.py",),
     ),
     TestRule(
         prefixes=("home/exact_dot_agents/exact_skills/exact_k-playwriter/",),

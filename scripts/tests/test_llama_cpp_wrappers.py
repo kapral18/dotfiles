@@ -108,11 +108,7 @@ class TestClaudeLlamaCppWrapper(unittest.TestCase):
             bindir = root / "bin"
             claude_dir.mkdir(parents=True)
             bindir.mkdir()
-            for name in (
-                "settings.llama-cpp.json",
-                "settings.llama-cpp.qwen3.6.json",
-                "custom-settings.json",
-            ):
+            for name in ("settings.llama-cpp.json", "custom-settings.json"):
                 (claude_dir / name).write_text("{}\n", encoding="utf-8")
 
             claude = bindir / "claude"
@@ -150,36 +146,16 @@ printf 'base=%s\nkey=%s\ncompact=%s\nargs=%s\n' "$ANTHROPIC_BASE_URL" "$ANTHROPI
             )
             return result, home
 
-    def test_SHOULD_select_settings_for_the_effective_local_model(self):
+    def test_SHOULD_inject_the_default_model_only_when_the_caller_names_none(self):
         cases = (
-            ((), {}, "settings.llama-cpp.json", "--model nemotron-3.5"),
-            (
-                ("--model", "qwen3.6-35b-a3b", "-p", "review"),
-                {},
-                "settings.llama-cpp.qwen3.6.json",
-                "--model qwen3.6-35b-a3b -p review",
-            ),
-            (
-                ("--model=qwen3.6-35b-a3b-instruct",),
-                {},
-                "settings.llama-cpp.qwen3.6.json",
-                "--model=qwen3.6-35b-a3b-instruct",
-            ),
-            (("-m", "qwen3.6-35b-a3b-instruct"), {}, "settings.llama-cpp.qwen3.6.json", "-m qwen3.6-35b-a3b-instruct"),
-            (
-                ("--", "--model", "qwen3.6-35b-a3b"),
-                {},
-                "settings.llama-cpp.json",
-                "--model nemotron-3.5 -- --model qwen3.6-35b-a3b",
-            ),
-            (
-                (),
-                {"CLAUDE_LLAMA_CPP_MODEL": "qwen3.6-35b-a3b"},
-                "settings.llama-cpp.qwen3.6.json",
-                "--model qwen3.6-35b-a3b",
-            ),
+            ((), {}, "--model nemotron-3.5"),
+            (("--model", "qwen3.8-27b", "-p", "review"), {}, "--model qwen3.8-27b -p review"),
+            (("--model=qwen3.8-27b",), {}, "--model=qwen3.8-27b"),
+            (("-m", "qwen3.8-27b"), {}, "-m qwen3.8-27b"),
+            (("--", "--model", "qwen3.8-27b"), {}, "--model nemotron-3.5 -- --model qwen3.8-27b"),
+            ((), {"CLAUDE_LLAMA_CPP_MODEL": "qwen3.8-27b"}, "--model qwen3.8-27b"),
         )
-        for argv, extra_env, settings_name, forwarded in cases:
+        for argv, extra_env, forwarded in cases:
             with self.subTest(argv=argv, env=extra_env):
                 result, home = self.run_wrapper(argv, extra_env=extra_env)
 
@@ -188,12 +164,12 @@ printf 'base=%s\nkey=%s\ncompact=%s\nargs=%s\n' "$ANTHROPIC_BASE_URL" "$ANTHROPI
                     "base=http://127.0.0.9:9090",
                     "key=fixture-local-key",
                     "compact=",
-                    f"args=--settings {home}/.claude/{settings_name} {forwarded}",
+                    f"args=--settings {home}/.claude/settings.llama-cpp.json {forwarded}",
                 ]
 
     def test_SHOULD_respect_an_explicit_settings_override(self):
         result, home = self.run_wrapper(
-            ("--model", "qwen3.6-35b-a3b"),
+            ("--model", "qwen3.8-27b"),
             settings_override="custom-settings.json",
         )
 
@@ -202,12 +178,12 @@ printf 'base=%s\nkey=%s\ncompact=%s\nargs=%s\n' "$ANTHROPIC_BASE_URL" "$ANTHROPI
             "base=http://127.0.0.9:9090",
             "key=fixture-local-key",
             "compact=",
-            f"args=--settings {home}/.claude/custom-settings.json --model qwen3.6-35b-a3b",
+            f"args=--settings {home}/.claude/custom-settings.json --model qwen3.8-27b",
         ]
 
-    def test_SHOULD_clear_an_inherited_global_compaction_window_for_model_scoped_settings(self):
+    def test_SHOULD_clear_an_inherited_global_compaction_window(self):
         result, home = self.run_wrapper(
-            ("--model", "qwen3.6-35b-a3b"),
+            ("--model", "qwen3.8-27b"),
             extra_env={"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "999999"},
         )
 
@@ -216,7 +192,7 @@ printf 'base=%s\nkey=%s\ncompact=%s\nargs=%s\n' "$ANTHROPIC_BASE_URL" "$ANTHROPI
             "base=http://127.0.0.9:9090",
             "key=fixture-local-key",
             "compact=",
-            f"args=--settings {home}/.claude/settings.llama-cpp.qwen3.6.json --model qwen3.6-35b-a3b",
+            f"args=--settings {home}/.claude/settings.llama-cpp.json --model qwen3.8-27b",
         ]
 
 

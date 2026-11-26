@@ -206,23 +206,15 @@ describe("pi adapter", () => {
     expect(await fire("before_agent_start", { messageType: "custom", message: {} })).toBeUndefined()
   })
 
-  it("records typed input as the user's words and nothing an extension sends", async () => {
-    const { calls, fire } = await load("pi")
-    expect(await fire("input", { text: "from an extension", source: "extension" })).toBeUndefined()
-    expect(calls).toEqual([])
-    await fire("input", { text: "keep CSV", source: "interactive" })
-    expect(calls.map(({ event, input }) => [event, input.text])).toEqual([["user", "keep CSV"]])
-  })
-
-  it("blocks an uncarded edit before it runs and counts the step after", async () => {
-    const { calls, fire } = await load("pi", { tool: { deny: "no intent card", note: "zoom out" } })
+  it("blocks an uncarded edit before it runs and forwards scope notes after", async () => {
+    const { calls, fire } = await load("pi", { tool: { deny: "no intent card", note: "outside scope" } })
     await fire("tool_call", { toolName: "bash", toolCallId: "shell-1", input: { command: "ls" } })
     expect(await fire("tool_call", { toolName: "edit", input: { path: "src/a.ts" } })).toEqual({ block: true, reason: "no intent card" })
     expect(calls[1].input).toMatchObject({ tool: "edit", paths: ["src/a.ts"], write: true, phase: "before" })
     expect(calls[0].input).toMatchObject({ tool: "bash", phase: "before", call_id: "shell-1" })
 
     const result = await fire("tool_result", { toolName: "bash", toolCallId: "shell-1", input: { command: "ls" }, content: [{ type: "text", text: "out" }] })
-    expect(result).toEqual({ content: [{ type: "text", text: "out" }, { type: "text", text: "zoom out" }] })
+    expect(result).toEqual({ content: [{ type: "text", text: "out" }, { type: "text", text: "outside scope" }] })
     expect(calls[2].input).toMatchObject({ tool: "bash", paths: [], write: false, phase: "after", call_id: "shell-1" })
   })
 
@@ -246,7 +238,7 @@ describe("pi adapter", () => {
     expect(await fire("agent_before_settle", { ...event, outcome: "aborted" })).toBeUndefined()
   })
 
-  it("marks compaction so the next tool call shows the card", async () => {
+  it("marks compaction so the next prompt re-injects preferences", async () => {
     const { calls, fire } = await load("pi")
     await fire("session_before_compact", {})
     expect(calls[0].event).toBe("compact")
@@ -306,17 +298,5 @@ describe("omp adapter", () => {
     // The continuation comes back through before_agent_start and must not reach the prompt hook.
     expect(await fire("before_agent_start", { prompt: "open items" })).toBeUndefined()
     expect(calls).toHaveLength(2)
-  })
-
-  it("records typed input as the user's words, never a synthetic prompt or an extension's", async () => {
-    const { calls, fire } = await load("omp")
-    // before_agent_start carries no authorship, so its prompt goes to the card hook unmarked.
-    await fire("before_agent_start", { prompt: "Resume the user's latest intent." })
-    expect(calls[0]).toEqual({ event: "prompt", input: { text: "Resume the user's latest intent.", cwd: "/repo", session: "s1" }, cwd: "/repo" })
-    await fire("input", { text: "from an extension", source: "extension" })
-    await fire("input", { text: "keep CSV", source: "interactive" }, "sub")
-    expect(calls).toHaveLength(1)
-    await fire("input", { text: "keep CSV via rpc", source: "rpc" })
-    expect(calls.slice(1).map(({ event, input }) => [event, input.text])).toEqual([["user", "keep CSV via rpc"]])
   })
 })

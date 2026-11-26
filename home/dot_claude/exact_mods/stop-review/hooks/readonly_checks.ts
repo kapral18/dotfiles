@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
 // The final answer's format checks: a `Checked:` list after a change, no work parked under a heading the report has no
-// list for, no question to the user outside `Decision needed:`, and the §8 word budget. They need no model, so they run without an advisorModel.
+// list for, and no question to the user outside `Decision needed:`. They need no model, so they run without an advisorModel.
 
 // Edits here are not part of the user's change.
 export const IGNORED = /^(\/private)?\/(tmp|var\/folders)\/|\/\.claude\/(plans|projects)\//
@@ -32,9 +32,6 @@ const DEFERRED =
 // or a prompt that names the heading itself (`a "Known gaps:" list`, `"Next steps" section`).
 export const LIST_WANTED =
   /(?:^|[.?!;:]\s*|\b(?:please|and|then|also|just|can you|could you)\s+)(?:list|show(?: me)?|give me|tell me)\b[^.?!\n]{0,30}\b(?:next steps?|gaps|remaining|left|to-?dos?|follow[- ]?ups?)\b|\bwhat(?:['’]s| is| are)\s+(?:next|left|remaining|missing)\b|\bwhat remains\b|\bhand[- ]?off\b|(?:["'“‘`]\s*(?:\*\*)?(?:known gaps|not done|not yet done|(?:still|left) to do|remaining(?: work| steps| items)?|next(?: steps?)?|follow[- ]?ups?|to-?dos?|unverified|not verified|pending|deferred)\b|\b(?:known gaps|next steps?|follow[- ]?ups?|to-?dos?|unverified|not verified|deferred)[:"'”’`*]*\s+(?:list|section|heading|block)\b)/i
-// ~/AGENTS.md §8 budgets, lists and tables included: a change report, else an investigation.
-const CHANGE_BUDGET = 250
-const BUDGET = 200
 // Each script runs in the repo the turn started in ($1), whatever the session's directory is now.
 // A marker file whose change time is now, then the repo's top level: files changed after the marker are the turn's.
 const MARK = 'cd "$1" 2>/dev/null && root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 3\nm=$(mktemp "${TMPDIR:-/tmp}/stop-review.XXXXXX") || exit 3\nprintf \'%s\\0%s\' "$m" "$root"'
@@ -64,17 +61,8 @@ const UNVERIFIED = 'a claim only a live check could settle under `Open:` as §3 
 // so the one send-back ends with the work done rather than reworded.
 const MESSAGE =
   'Files changed this turn, and the final message has no `Checked:` list. Run any check §3 steps 3-4 call for that the change still needs, ' +
-  'then list one item per Done-when item or changed behavior under `Checked:` with its command and result, or a `file:line`, and each fact\'s verified `[C<n>]`; ' +
+  'then list one item per Done-when item or changed behavior under `Checked:` with its command and result, or a `file:line`; ' +
   'put a claim only a live check could settle under `Open:` as ~/AGENTS.md §3 step 8 says, after reading and naming the sources that bear on it.'
-
-// A word holds a letter or digit, so table rules and list bullets do not count.
-const words = (text: string) => text.split(/\s+/).filter(token => /[\p{L}\p{N}]/u.test(token)).length
-
-const overBudget = (count: number, budget: number) =>
-  `The final message is ${count} words; ~/AGENTS.md §8 caps this answer at ${budget}, lists and tables included. ` +
-  'Cut it to fit: group `Checked:` items by Done-when item or behavior, drop narration the diff already shows, ' +
-  'and keep every fact the user needs to act (evidence, paths, numbers, `Open:` and `Decision needed:` items); facts win over the budget. ' +
-  'If the user\'s prompt asked for detail, a write-up, or a long list, keep the answer as it is.'
 
 const QUESTION =
   `The final message ends with a question outside \`Decision needed:\`. If its answer is ${STEP}, do it now. ` +
@@ -284,12 +272,6 @@ export const findings = async (message: string, turn: Turn) => {
     const isOpenItem = REPORT_LIST.test(listHeader(message) ?? '')
     checks.question = !marksDecision(message) && !isOpenItem && endsWithQuestion(message)
     if (checks.question) messages.push(QUESTION)
-  }
-  if (turn.isActive) {
-    const budget = isReport || isUnreported ? CHANGE_BUDGET : BUDGET
-    const count = words(prose(message))
-    checks.budget = count > budget
-    if (checks.budget) messages.push(overBudget(count, budget))
   }
   return { messages, checks }
 }

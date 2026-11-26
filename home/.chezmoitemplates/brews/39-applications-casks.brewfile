@@ -108,6 +108,14 @@ app_cask "remember-the-milk", "Remember The Milk.app"
 # https://chatgpt.com/
 app_cask "chatgpt", "ChatGPT.app"
 
+# Google agent orchestration platform and IDE
+# https://antigravity.google/
+app_cask "antigravity", "Antigravity.app"
+
+# Google Gemini desktop app
+# https://gemini.google/
+app_cask "google-gemini", "Gemini.app"
+
 # Web browser
 # https://www.mozilla.org/firefox/
 app_cask "firefox", "Firefox.app"

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+# Declared top-level hook entries in ~/.gemini/config/hooks.json, preserving herdr and other hooks.
+# antigravity hooks hash: {{ include ".chezmoidata/antigravity_hooks.json" | sha256sum }}
+# merge_antigravity_hooks.py hash: {{ include "../scripts/merge_antigravity_hooks.py" | sha256sum }}
+# chezmoi_lib.sh hash: {{ include "../scripts/chezmoi_lib.sh" | sha256sum }}
+# managed_config_manifest.py hash: {{ include "../scripts/managed_config_manifest.py" | sha256sum }}
+# generated_artifact_ledger.py hash: {{ include "../scripts/generated_artifact_ledger.py" | sha256sum }}
+
+source_dir="${CHEZMOI_SOURCE_DIR:-{{ .chezmoi.sourceDir }}}"
+# shellcheck source=../../../scripts/chezmoi_lib.sh
+source "$source_dir/../scripts/chezmoi_lib.sh"
+
+src="$source_dir/.chezmoidata/antigravity_hooks.json"
+merge="$source_dir/../scripts/merge_antigravity_hooks.py"
+
+mkdir -p "$HOME/.gemini/config"
+# The helper rejects invalid hook names, so it runs before the keys are pasted into the array.
+python3 "$merge" "$src" "$HOME/.gemini/config/hooks.json"
+selectors=({{ range $key, $_ := .antigravity_hooks }}--selector {{ $key }} {{ end }})
+chezmoi_record_checksum "$HOME/.gemini/config/hooks.json"
+chezmoi_record_artifact --id antigravity-hooks \
+  --producer 07-merge-antigravity-hooks \
+  --target "$HOME/.gemini/config/hooks.json" --ownership-adapter json-selectors "${selectors[@]}" \
+  --input "$src" \
+  --transform "$merge" \
+  --transform "$source_dir/../scripts/chezmoi_lib.sh" \
+  --transform "$source_dir/.chezmoiscripts/run_onchange_after_07-merge-antigravity-hooks.sh.tmpl" \
+  --consumer agy

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Description: Interactive pi agent on the local llama.cpp router, with no context files, SOP, skills or extensions.
+#
+# Empty --append-system-prompt skips ~/.pi/agent/APPEND_SYSTEM.md discovery.
+
+set -euo pipefail
+
+if ! command -v pi >/dev/null 2>&1; then
+  echo "Error: pi not found on PATH." >&2
+  exit 127
+fi
+
+caller_set_model=false
+for arg in "$@"; do
+  case "$arg" in
+  --) break ;;
+  --model) caller_set_model=true ;;
+  esac
+done
+
+args=(
+  --provider llama-cpp
+  --models 'llama-cpp/*'
+  --append-system-prompt ''
+  --no-context-files
+  --no-skills
+  --no-prompt-templates
+  --no-extensions
+  --no-themes
+  --no-mcp
+  --offline
+  --no-approve
+  --thinking off
+)
+if [[ "$caller_set_model" == false ]]; then
+  args+=(--model qwen3.8-27b)
+fi
+
+exec ,llama-cpp run -- pi "${args[@]}" "$@"

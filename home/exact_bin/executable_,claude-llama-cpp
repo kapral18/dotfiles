@@ -6,12 +6,12 @@
 #   - Sends ANTHROPIC_API_KEY from LLAMA_CPP_API_KEY, defaulting to a harmless
 #     placeholder because llama.cpp accepts unauthenticated requests unless
 #     started with --api-key.
-#   - Adds --settings ~/.claude/settings.llama-cpp*.json so autoCompactWindow
-#     stays below the selected local llama.cpp context size, and so
+#   - Adds --settings ~/.claude/settings.llama-cpp.json so autoCompactWindow
+#     stays below the local llama.cpp context size, and so
 #     CLAUDE_CODE_ATTRIBUTION_HEADER=0 keeps the llama.cpp KV cache stable.
 #   - Injects --model $CLAUDE_LLAMA_CPP_MODEL (default nemotron-3.5) only when the
 #     caller did not pass their own --model/-m, so `,claude-llama-cpp --model
-#     qwen3.6-35b-a3b ...` selects the model with no duplicate flag.
+#     qwen3.8-27b ...` selects the model with no duplicate flag.
 
 set -euo pipefail
 
@@ -19,9 +19,7 @@ LLAMA_CPP_HOST="${LLAMA_CPP_HOST:-127.0.0.1}"
 LLAMA_CPP_PORT="${LLAMA_CPP_PORT:-8080}"
 LLAMA_CPP_API_KEY="${LLAMA_CPP_API_KEY:-sk-no-key-required}"
 CLAUDE_LLAMA_CPP_MODEL="${CLAUDE_LLAMA_CPP_MODEL-nemotron-3.5}"
-DEFAULT_CLAUDE_LLAMA_CPP_SETTINGS="$HOME/.claude/settings.llama-cpp.json"
-QWEN36_CLAUDE_LLAMA_CPP_SETTINGS="$HOME/.claude/settings.llama-cpp.qwen3.6.json"
-CLAUDE_LLAMA_CPP_SETTINGS="${CLAUDE_LLAMA_CPP_SETTINGS:-}"
+CLAUDE_LLAMA_CPP_SETTINGS="${CLAUDE_LLAMA_CPP_SETTINGS:-$HOME/.claude/settings.llama-cpp.json}"
 
 if ! command -v claude >/dev/null 2>&1; then
   echo "Error: claude CLI not found on PATH. Install via the npm pkg list or brew, whichever your setup uses." >&2
@@ -33,43 +31,16 @@ export ANTHROPIC_API_KEY="$LLAMA_CPP_API_KEY"
 unset CLAUDE_CODE_AUTO_COMPACT_WINDOW CLAUDE_CODE_MAX_CONTEXT_TOKENS
 
 caller_set_model=false
-next_arg_is_model=false
-selected_model="$CLAUDE_LLAMA_CPP_MODEL"
 for arg in "$@"; do
-  if [[ "$next_arg_is_model" == true ]]; then
-    selected_model="$arg"
-    next_arg_is_model=false
-    continue
-  fi
   case "$arg" in
-  --)
-    break
-    ;;
-  --model | -m)
-    caller_set_model=true
-    next_arg_is_model=true
-    ;;
-  --model=*)
-    caller_set_model=true
-    selected_model="${arg#--model=}"
-    ;;
+  --) break ;;
+  --model | -m | --model=*) caller_set_model=true ;;
   esac
 done
 
-if [[ -z "$CLAUDE_LLAMA_CPP_SETTINGS" ]]; then
-  case "$selected_model" in
-  qwen3.6-35b-a3b | qwen3.6-35b-a3b-instruct)
-    CLAUDE_LLAMA_CPP_SETTINGS="$QWEN36_CLAUDE_LLAMA_CPP_SETTINGS"
-    ;;
-  *)
-    CLAUDE_LLAMA_CPP_SETTINGS="$DEFAULT_CLAUDE_LLAMA_CPP_SETTINGS"
-    ;;
-  esac
-fi
-
 if [[ ! -f "$CLAUDE_LLAMA_CPP_SETTINGS" ]]; then
   echo "Error: llama.cpp-scoped claude settings not found at $CLAUDE_LLAMA_CPP_SETTINGS." >&2
-  echo "       Run 'chezmoi apply' to deploy home/dot_claude/settings.llama-cpp*.json.tmpl." >&2
+  echo "       Run 'chezmoi apply' to deploy home/dot_claude/settings.llama-cpp.json.tmpl." >&2
   exit 1
 fi
 

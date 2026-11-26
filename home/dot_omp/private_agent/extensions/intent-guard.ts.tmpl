@@ -33,14 +33,7 @@ export default function (pi: ExtensionAPI) {
     if (context) return { message: { customType: "intent-guard", content: context, display: false } }
   })
 
-  // Only typed text is the user's words: OMP raises `input` for the TUI and RPC, never for a synthetic prompt
-  // (the auto-continue after compaction) or an extension's sendUserMessage.
-  pi.on("input", async (event, ctx) => {
-    if (ctx.agent.kind === "sub" || event.source === "extension") return
-    await task("user", { text: event.text }, ctx)
-  })
-
-  // The first file edit without a card is refused once; the step is counted after the call.
+  // The first file edit without a card is refused once.
   pi.on("tool_call", async (event, ctx) => {
     if (ctx.agent.kind === "sub") return
     const input = event.input as Record<string, unknown>
@@ -51,7 +44,7 @@ export default function (pi: ExtensionAPI) {
     if (deny) return { block: true, reason: deny }
   })
 
-  // Scope and zoom-out notes reach the next request as trusted context.
+  // Scope notes reach the next request as trusted context.
   pi.on("tool_result", async (event, ctx) => {
     if (ctx.agent.kind === "sub") return
     await completions

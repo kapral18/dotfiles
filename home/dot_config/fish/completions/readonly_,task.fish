@@ -1,4 +1,4 @@
-set -l __task_subcommands card review check block reopen status scope correct pref steering guards guard board handoff hook claim stance finding
+set -l __task_subcommands card review check block reopen status scope correct pref steering guards guard board handoff hook finding
 
 function __task_command_at
     set -l position $argv[1]
@@ -49,7 +49,7 @@ complete -c ,task -n '__task_command_at 2 card; and not __task_command_at 3 set 
 complete -c ,task -n '__task_command_at 2 card; and __task_command_at 3 set show clear' -l session -x -d 'Harness session id'
 complete -c ,task -n '__task_command_at 2 card; and __task_command_at 3 show' -l json -d 'Print the stored JSON'
 complete -c ,task -n '__task_command_at 2 check block reopen' -a '(__task_items)'
-complete -c ,task -n '__task_command_at 2 check' -l claim -x -d 'Verified claim ID'
+complete -c ,task -n '__task_command_at 2 check' -l evidence -x -d 'Verification command and result'
 complete -c ,task -n '__task_command_at 2 block' -l reason -x -d 'What blocks it'
 complete -c ,task -n '__task_command_at 2 scope; and not __task_command_at 3 add check' -a 'add check'
 complete -c ,task -n '__task_command_at 2 scope; and __task_command_at 3 add check' -F
@@ -59,27 +59,17 @@ complete -c ,task -n '__task_command_at 2 pref; and not __task_command_at 3 add 
 complete -c ,task -n '__task_command_at 2 pref; and __task_command_at 3 add' -l global -d 'Apply in every repo'
 complete -c ,task -n '__task_command_at 2 steering' -l days -x -d 'Days to report'
 complete -c ,task -n '__task_command_at 2 steering' -l recent -x -d 'Recent entries to print'
-complete -c ,task -n '__task_command_at 2 hook; and not __task_command_at 3 prompt tool compact stop evidence checkpoint user codex claude sentback' -a 'prompt tool compact stop evidence checkpoint user codex claude sentback'
+complete -c ,task -n '__task_command_at 2 hook; and not __task_command_at 3 prompt tool compact stop evidence checkpoint codex claude sentback' -a 'prompt tool compact stop evidence checkpoint codex claude sentback'
 complete -c ,task -n '__task_command_at 2 hook' -l harness -x -d 'Harness name'
 complete -c ,task -n '__task_command_at 2 hook' -l input -x -d 'JSON input'
 complete -c ,task -n '__task_command_at 2 hook' -l input-file -r -d 'File holding JSON input'
 complete -c ,task -n '__task_command_at 2 review check block reopen status scope correct' -l session -x -d 'Harness session id'
 
-complete -c ,task -n "not __task_command_at 2 $__task_subcommands" -a claim -d 'Record a factual claim and source'
-complete -c ,task -n "not __task_command_at 2 $__task_subcommands" -a stance -d 'Record a decision and its reason'
 complete -c ,task -n "not __task_command_at 2 $__task_subcommands" -a finding -d 'Resolve a review finding'
-complete -c ,task -n '__task_command_at 2 claim; and not __task_command_at 3 add' -a add
-complete -c ,task -n '__task_command_at 2 stance; and not __task_command_at 3 set' -a set
 complete -c ,task -n '__task_command_at 2 finding; and not __task_command_at 3 resolve' -a resolve
-complete -c ,task -n '__task_command_at 2 claim' -l quote -x -d 'Exact Claude tool output'
-complete -c ,task -n '__task_command_at 2 claim' -l file -r -d 'Source path:line'
-complete -c ,task -n '__task_command_at 2 claim' -l text -x -d 'Exact source line'
-complete -c ,task -n '__task_command_at 2 claim' -l unknown -x -d 'Why verification is unavailable'
-complete -c ,task -n '__task_command_at 2 stance' -l because -x -d 'Verified claim ID'
-complete -c ,task -n '__task_command_at 2 stance' -l user -x -d 'Verbatim user words'
-complete -c ,task -n '__task_command_at 2 finding' -l fixed -x -d 'Claim proving the fix'
-complete -c ,task -n '__task_command_at 2 finding' -l rejected -x -d 'Claim refuting the finding'
-complete -c ,task -n '__task_command_at 2 claim stance finding' -l session -x -d 'Harness session id'
+complete -c ,task -n '__task_command_at 2 finding' -l fixed -x -d 'Evidence proving the fix'
+complete -c ,task -n '__task_command_at 2 finding' -l rejected -x -d 'Reason refuting the finding'
+complete -c ,task -n '__task_command_at 2 finding' -l session -x -d 'Harness session id'
 
 complete -c ,task -n '__task_command_at 2 guards' -l days -x -d 'Days to report'
 complete -c ,task -n '__task_command_at 2 guards' -l recent -x -d 'Fires to list for one guard'

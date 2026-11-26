@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+# ,llama-cpp hash: {{ include "exact_lib/exact_,llama-cpp/main.sh" | sha256sum }}
+
+{{- $download := false -}}
+{{- if hasKey . "downloadLlamaCppModels" -}}{{- $download = .downloadLlamaCppModels -}}{{- end }}
+{{ if ne $download true -}}
+echo "llama.cpp master build is disabled (downloadLlamaCppModels=false); skipping."
+exit 0
+{{ end -}}
+
+"$HOME/bin/,llama-cpp" build-head

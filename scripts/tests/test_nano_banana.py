@@ -1,237 +1,134 @@
 from __future__ import annotations
 
-import base64
-import io
-import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from _test_support import REPO, load_module
+from _test_support import REPO
 
 CLI = REPO / "home" / "exact_lib" / "exact_,nano-banana" / "main.py"
 
+# Mirrors a real `agy -p --output-format json` run: the image tool writes a JPG into
+# ~/.gemini/antigravity-cli/brain/<conversation_id>/.
+FAKE_AGY = """#!/bin/sh
+[ -n "$FAKE_AGY_LOG" ] && printf '%s\n' "$PWD" > "$FAKE_AGY_LOG" && ls -1 "$PWD" >> "$FAKE_AGY_LOG"
+agy_home="$HOME/.gemini/antigravity-cli"
+cid="${FAKE_CID:-conv-1}"
+brain="$agy_home/brain/conv-1"
+mkdir -p "$brain"
+[ -n "$FAKE_NO_IMAGE" ] || printf 'JPEGBYTES' > "$brain/fox_1.jpg"
+printf '{"conversation_id":"%s","status":"SUCCESS","response":"done"}\n' "$cid"
+"""
 
-MOD = load_module("nano_banana_under_test", CLI)
+FAKE_MAGICK = """#!/bin/sh
+printf '%s\n' "$@" > "$FAKE_MAGICK_LOG"
+out=""
+for arg in "$@"; do
+  out="$arg"
+done
+printf 'STRIPPEDPNG' > "$out"
+"""
 
 
-def _tiny_png(path: Path) -> Path:
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 16)
-    return path
-
-
-class TestGeneratePayload(unittest.TestCase):
-    """WHEN the prompt has no media."""
-
-    def test_it_should_prefix_generate_and_request_image_modality(self) -> None:
-        payload = MOD.build_payload("a red fox", inputs=[], urls=[])
-        parts = payload["contents"][0]["parts"]
-        self.assertEqual(parts, [{"text": "Generate an image of: a red fox"}])
-        self.assertEqual(payload["generationConfig"]["responseModalities"], ["TEXT", "IMAGE"])
-        self.assertNotIn("imageConfig", payload["generationConfig"])
-
-
-class TestEditPayload(unittest.TestCase):
-    """WHEN local images are passed with -i."""
+class NanoBananaTests(unittest.TestCase):
+    """WHEN ,nano-banana runs one agy turn."""
 
     def setUp(self) -> None:
-        # A stand-in for `magick IN -auto-orient -strip OUT` that copies the bytes and records the call.
-        self.magick_calls: list[list[str]] = []
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.bindir = self.root / "bin"
+        self.bindir.mkdir()
+        agy = self.bindir / "agy"
+        agy.write_text(FAKE_AGY)
+        agy.chmod(0o755)
+        self.work = self.root / "work"
+        self.work.mkdir()
+        self.env = {**os.environ, "HOME": str(self.root), "PATH": f"{self.bindir}:{os.environ['PATH']}"}
 
-        def fake_magick(cmd, **_kwargs):
-            self.magick_calls.append(cmd)
-            Path(cmd[-1]).write_bytes(Path(cmd[1]).read_bytes())
-            return mock.Mock(returncode=0, stderr="", stdout="")
-
-        for patcher in (
-            mock.patch.object(MOD.shutil, "which", return_value="/usr/bin/magick"),
-            mock.patch.object(MOD.subprocess, "run", side_effect=fake_magick),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def test_it_should_strip_metadata_from_every_upload(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            photo = _tiny_png(Path(tmp) / "photo.png")
-            MOD.build_payload("edit", inputs=[photo], urls=[])
-        self.assertEqual([call[1] for call in self.magick_calls], [str(photo)])
-        self.assertIn("-strip", self.magick_calls[0])
-
-    def test_it_should_send_inline_images_without_the_generate_prefix(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            photo = _tiny_png(Path(tmp) / "photo.png")
-            logo = _tiny_png(Path(tmp) / "logo.png")
-            payload = MOD.build_payload("put the logo on the shirt", inputs=[photo, logo], urls=[])
-        parts = payload["contents"][0]["parts"]
-        self.assertEqual(parts[0], {"text": "put the logo on the shirt"})
-        self.assertEqual(parts[1]["inlineData"]["mimeType"], "image/png")
-        self.assertEqual(parts[2]["inlineData"]["mimeType"], "image/png")
-        decoded = base64.b64decode(parts[1]["inlineData"]["data"])
-        self.assertTrue(decoded.startswith(b"\x89PNG"))
-
-    def test_it_should_reject_more_than_fourteen_inputs(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            paths = [_tiny_png(Path(tmp) / f"{i}.png") for i in range(15)]
-            with self.assertRaises(SystemExit) as caught:
-                MOD.build_payload("compose", inputs=paths, urls=[])
-        self.assertIn("at most 14", str(caught.exception))
-
-    def test_it_should_reject_a_missing_input_file(self) -> None:
-        with self.assertRaises(SystemExit) as caught:
-            MOD.build_payload("edit", inputs=[Path("/no/such/photo.png")], urls=[])
-        self.assertIn("input not found", str(caught.exception))
-
-    def test_it_should_reject_local_video_on_dash_i(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            video = Path(tmp) / "clip.mp4"
-            video.write_bytes(b"not-a-real-video")
-            with self.assertRaises(SystemExit) as caught:
-                MOD.build_payload("poster", inputs=[video], urls=[])
-        self.assertIn("local video", str(caught.exception))
-
-    def test_it_should_reject_gif(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            gif = Path(tmp) / "anim.gif"
-            gif.write_bytes(b"GIF89a")
-            with self.assertRaises(SystemExit) as caught:
-                MOD.build_payload("edit", inputs=[gif], urls=[])
-        self.assertIn("GIF", str(caught.exception))
-
-    def test_it_should_shrink_oversized_inputs_with_sips(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            photo = Path(tmp) / "huge.png"
-            photo.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * (MOD.MAX_INLINE_BYTES + 1))
-            shrunk = b"\xff\xd8\xff" + b"y" * 64
-
-            def fake_run(cmd, **_kwargs):
-                if "--out" in cmd:
-                    Path(cmd[cmd.index("--out") + 1]).write_bytes(shrunk)
-                else:
-                    Path(cmd[-1]).write_bytes(Path(cmd[1]).read_bytes())
-                return mock.Mock(returncode=0, stderr="", stdout="")
-
-            with (
-                mock.patch.object(MOD.shutil, "which", return_value="/usr/bin/sips"),
-                mock.patch.object(MOD.subprocess, "run", side_effect=fake_run),
-            ):
-                payload = MOD.build_payload("edit the photo", inputs=[photo], urls=[])
-        part = payload["contents"][0]["parts"][1]["inlineData"]
-        self.assertEqual(part["mimeType"], "image/jpeg")
-        self.assertEqual(base64.b64decode(part["data"]), shrunk)
-
-
-class TestVideoUrl(unittest.TestCase):
-    """WHEN --url is passed for video-to-image."""
-
-    def test_it_should_reject_url_on_pro(self) -> None:
-        with self.assertRaises(SystemExit) as caught:
-            MOD.build_payload("poster", inputs=[], urls=["https://www.youtube.com/watch?v=abc"], model=MOD.PRO_MODEL)
-        self.assertIn("flash-only", str(caught.exception))
-        self.assertIn(MOD.FLASH_VIDEO_MODEL, str(caught.exception))
-
-    def test_it_should_attach_file_data_on_a_flash_model(self) -> None:
-        url = "https://www.youtube.com/watch?v=UTdfxFyOQTI"
-        payload = MOD.build_payload(
-            "poster of this video",
-            inputs=[],
-            urls=[url],
-            model=MOD.DEFAULT_MODEL,
+    def run_cli(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(CLI), *args],
+            cwd=self.work,
+            env={**self.env, **env},
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        parts = payload["contents"][0]["parts"]
-        self.assertEqual(parts[0]["text"], "poster of this video")
-        self.assertEqual(parts[1]["fileData"]["fileUri"], url)
-        self.assertEqual(parts[1]["videoMetadata"]["fps"], 0.5)
 
-    def test_it_should_reject_a_second_youtube_url(self) -> None:
-        with self.assertRaises(SystemExit) as caught:
-            MOD.build_payload(
-                "poster",
-                inputs=[],
-                urls=["https://www.youtube.com/watch?v=aaa", "https://www.youtube.com/watch?v=bbb"],
-                model=MOD.FLASH_VIDEO_MODEL,
-            )
-        self.assertIn("at most 1", str(caught.exception))
+    def test_SHOULD_copy_the_image_out_and_print_only_its_path(self) -> None:
+        result = self.run_cli("a red fox")
 
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "a-red-fox.jpg\n")
+        self.assertEqual((self.work / "a-red-fox.jpg").read_bytes(), b"JPEGBYTES")
 
-class TestHelpAndArgs(unittest.TestCase):
-    """WHEN --help and argv are parsed."""
+    def test_SHOULD_strip_input_metadata_into_the_workspace_before_running_agy(self) -> None:
+        magick = self.bindir / "magick"
+        magick.write_text(FAKE_MAGICK)
+        magick.chmod(0o755)
+        photo = self.work / "photo.png"
+        photo.write_bytes(b"RAW")
+        magick_log = self.root / "magick.log"
+        agy_log = self.root / "agy.log"
 
-    def test_it_should_collect_repeatable_inputs(self) -> None:
-        args = MOD.parse_args(["-i", "a.png", "-i", "b.png", "edit the pair"])
-        self.assertEqual(args.input, ["a.png", "b.png"])
-        self.assertEqual(args.prompt, "edit the pair")
+        result = self.run_cli(
+            "make it sunset",
+            "-i",
+            str(photo),
+            "-o",
+            "out.jpg",
+            FAKE_MAGICK_LOG=str(magick_log),
+            FAKE_AGY_LOG=str(agy_log),
+        )
 
+        self.assertEqual(result.returncode, 0, result.stderr)
+        magick_args = magick_log.read_text().splitlines()
+        self.assertEqual(magick_args[0], f"{photo.resolve()}[0]")
+        self.assertIn("-auto-orient", magick_args)
+        self.assertIn("-strip", magick_args)
+        self.assertIn("input-1.png", agy_log.read_text().splitlines()[1:])
 
-class TestGenerateWritesStdoutPath(unittest.TestCase):
-    """WHEN the API returns image bytes."""
+    def test_SHOULD_reject_invalid_inputs_and_outputs_before_invoking_agy(self) -> None:
+        magick = self.bindir / "magick"
+        magick.write_text(FAKE_MAGICK)
+        magick.chmod(0o755)
+        agy_log = self.root / "agy.log"
+        gif = self.work / "anim.gif"
+        gif.write_bytes(b"GIF89a")
+        cases = (
+            ("empty output", ("a red fox", "-o", ""), "output must be a file path"),
+            ("trailing slash output", ("a red fox", "-o", "missing-dir/"), "output must be a file path"),
+            ("unsupported input", ("edit", "-i", str(gif)), "unsupported input type"),
+        )
+        for label, argv, expected_error in cases:
+            with self.subTest(label=label):
+                agy_log.unlink(missing_ok=True)
+                result = self.run_cli(*argv, FAKE_AGY_LOG=str(agy_log))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected_error, result.stderr)
+                self.assertFalse(agy_log.exists())
 
-    def test_it_should_print_only_the_output_path(self) -> None:
-        jpeg = b"\xff\xd8\xfffakejpeg"
-        response = {
-            "candidates": [
-                {
-                    "content": {
-                        "parts": [{"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(jpeg).decode()}}]
-                    }
-                }
-            ]
-        }
-        payload_json = json.dumps(response).encode()
+    def test_SHOULD_fail_without_writing_when_agy_produced_no_image(self) -> None:
+        result = self.run_cli("a red fox", "-o", "out.jpg", FAKE_NO_IMAGE="1")
 
-        class _Resp:
-            def __enter__(self):
-                return io.BytesIO(payload_json)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("agy produced no image", result.stderr)
+        self.assertFalse((self.work / "out.jpg").exists())
 
-            def __exit__(self, *args):
-                return False
+    def test_SHOULD_refuse_a_conversation_id_that_escapes_the_agy_history(self) -> None:
+        planted = self.root / ".gemini" / "planted.jpg"
+        planted.parent.mkdir(parents=True)
+        planted.write_bytes(b"NOT-THIS-RUN")
 
-            def read(self):
-                return payload_json
+        result = self.run_cli("a red fox", "-o", "out.jpg", FAKE_CID="../..")
 
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "out.jpg"
-            with (
-                mock.patch.object(MOD, "_api_key", return_value="test-key"),
-                mock.patch.object(MOD.urllib.request, "urlopen", return_value=_Resp()),
-                mock.patch.object(sys, "stdout", io.StringIO()) as stdout,
-            ):
-                MOD.main(["a red square", "-o", str(out)])
-            self.assertEqual(stdout.getvalue(), f"{out}\n")
-            self.assertEqual(out.read_bytes(), jpeg)
-
-
-class TestDefaultOutputCollision(unittest.TestCase):
-    """WHEN the derived default output name already exists."""
-
-    def test_it_should_pick_a_new_name_instead_of_overwriting(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            old = os.getcwd()
-            os.chdir(tmp)
-            try:
-                Path("red-fox.png").write_bytes(b"earlier")
-                Path("red-fox-1.png").write_bytes(b"earlier")
-                self.assertEqual(MOD._unused(MOD._default_output("red fox", "image/png")), "red-fox-2.png")
-            finally:
-                os.chdir(old)
-
-
-class TestApiKeyFallback(unittest.TestCase):
-    """WHEN no API key is in the environment."""
-
-    def test_it_should_read_the_first_line_of_the_pass_entry(self) -> None:
-        done = mock.Mock(returncode=0, stdout="from-pass\nnotes\n")
-        env = {
-            k: v for k, v in os.environ.items() if k not in ("NANOBANANA_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
-        }
-        with (
-            mock.patch.dict(os.environ, env, clear=True),
-            mock.patch.object(MOD.subprocess, "run", return_value=done) as run,
-        ):
-            self.assertEqual(MOD._api_key(), "from-pass")
-        self.assertEqual(run.call_args.args[0], ["pass", "show", MOD.PASS_ENTRY])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no usable conversation_id", result.stderr)
+        self.assertFalse((self.work / "out.jpg").exists())
 
 
 if __name__ == "__main__":

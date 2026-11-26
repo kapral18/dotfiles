@@ -57,6 +57,14 @@ def _transform_pi(spec: dict[str, Any]) -> dict[str, Any]:
 _TOOL_TRANSFORMS["pi"] = _transform_pi
 
 
+def _transform_antigravity(spec: dict[str, Any]) -> dict[str, Any]:
+    """Antigravity reads a remote server's endpoint from ``serverUrl``."""
+    return {"serverUrl": spec["url"]}
+
+
+_TOOL_TRANSFORMS["antigravity"] = _transform_antigravity
+
+
 # Tools whose transform must also rewrite stdio (not only http) specs.
 _TRANSFORM_ALL_TYPES = {"omp"}
 

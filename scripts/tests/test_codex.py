@@ -35,8 +35,7 @@ class TestCodexWrapper(unittest.TestCase):
             real_codex.chmod(0o755)
             for model in (
                 "nemotron-3.5",
-                "qwen3.6-35b-a3b",
-                "qwen3.6-35b-a3b-instruct",
+                "qwen3.8-27b",
             ):
                 with self.subTest(model=model):
                     result = subprocess.run(

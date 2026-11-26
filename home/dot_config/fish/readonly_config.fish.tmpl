@@ -74,14 +74,6 @@ set -x FZF_DEFAULT_COMMAND "git ls-files --cached --others --exclude-standard 2>
 set -x FZF_CTRL_T_COMMAND "$FZF_DEFAULT_COMMAND"
 set -x FZF_ALT_C_COMMAND "fd --type d"
 
-if type -q pass; and test -d ~/.password-store; and test -z "$GEMINI_API_KEY"
-    set -gx GEMINI_API_KEY (pass google/gemini/api/token)
-end
-
-if test -z "$NANOBANANA_API_KEY"; and test -n "$GEMINI_API_KEY"
-    set -gx NANOBANANA_API_KEY $GEMINI_API_KEY
-end
-
 # Do not export GOOGLE_CLOUD_PROJECT / GOOGLE_GENAI_USE_VERTEXAI / GOOGLE_CLOUD_LOCATION here.
 # Those steer Gemini Developer API clients onto Vertex.
 

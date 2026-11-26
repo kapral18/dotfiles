@@ -128,8 +128,8 @@
           }
         },
         {
-          "id": "qwen3.6-35b-a3b",
-          "name": "Qwen3.6 35B A3B UD-Q5_K_XL (llama.cpp)",
+          "id": "qwen3.8-27b",
+          "name": "Qwen3.8 27B UD-Q4_K_XL (llama.cpp)",
           "reasoning": true,
           "input": ["text"],
           "contextWindow": 262144,
@@ -139,12 +139,35 @@
             "output": 0,
             "cacheRead": 0,
             "cacheWrite": 0
+          },
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsReasoningEffort": false,
+            "thinkingFormat": "chat-template",
+            "maxTokensField": "max_tokens",
+            "chatTemplateKwargs": {
+              "enable_thinking": {
+                "$var": "thinking.enabled"
+              },
+              "reasoning_effort": {
+                "$var": "thinking.effort",
+                "omitWhenOff": true
+              }
+            }
+          },
+          "thinkingLevelMap": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": null,
+            "xhigh": "xhigh",
+            "max": null
           }
         },
         {
-          "id": "qwen3.6-35b-a3b-instruct",
-          "name": "Qwen3.6 35B A3B UD-Q5_K_XL instruct (llama.cpp)",
-          "reasoning": false,
+          "id": "qwen3.8-27b-uncensored",
+          "name": "Qwen3.8 27B Uncensored UD-Q4_K_XL (llama.cpp)",
+          "reasoning": true,
           "input": ["text"],
           "contextWindow": 262144,
           "maxTokens": 32768,
@@ -153,6 +176,29 @@
             "output": 0,
             "cacheRead": 0,
             "cacheWrite": 0
+          },
+          "compat": {
+            "supportsDeveloperRole": false,
+            "supportsReasoningEffort": false,
+            "thinkingFormat": "chat-template",
+            "maxTokensField": "max_tokens",
+            "chatTemplateKwargs": {
+              "enable_thinking": {
+                "$var": "thinking.enabled"
+              },
+              "reasoning_effort": {
+                "$var": "thinking.effort",
+                "omitWhenOff": true
+              }
+            }
+          },
+          "thinkingLevelMap": {
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": null,
+            "xhigh": "xhigh",
+            "max": null
           }
         }
       ]

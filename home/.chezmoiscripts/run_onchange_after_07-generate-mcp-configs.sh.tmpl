@@ -2,11 +2,11 @@
 
 set -euo pipefail
 
-# Unified MCP config generator — single source of truth for Claude, Pi, OMP.
+# Unified MCP config generator — single source of truth for Claude, Pi, OMP, Antigravity.
 # Triggers on changes to the canonical mcp_servers.yaml.
 # mcp_servers hash: {{ include ".chezmoidata/mcp_servers.yaml" | sha256sum }}
 # generate_mcp_configs.py hash: {{ include "../scripts/generate_mcp_configs.py" | sha256sum }}
-# merge_claude_mcp.py hash: {{ include "../scripts/merge_claude_mcp.py" | sha256sum }}
+# merge_mcp_servers.py hash: {{ include "../scripts/merge_mcp_servers.py" | sha256sum }}
 # mcp_registry.py hash: {{ include "../scripts/mcp_registry.py" | sha256sum }}
 # yaml_parser.py hash: {{ include "../scripts/yaml_parser.py" | sha256sum }}
 # chezmoi_lib.sh hash: {{ include "../scripts/chezmoi_lib.sh" | sha256sum }}
@@ -24,7 +24,7 @@ tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 
 python3 "$gen" "$yaml_src" claude >"$tmp"
-python3 "$source_dir/../scripts/merge_claude_mcp.py" "$tmp" "$HOME/.claude.json"
+python3 "$source_dir/../scripts/merge_mcp_servers.py" "$tmp" "$HOME/.claude.json"
 chezmoi_record_checksum "$HOME/.claude.json"
 chezmoi_record_artifact --id claude-mcp \
   --producer 07-generate-mcp-configs \
@@ -32,7 +32,7 @@ chezmoi_record_artifact --id claude-mcp \
   --selector mcpServers \
   --input "$yaml_src" \
   --transform "$gen" \
-  --transform "$source_dir/../scripts/merge_claude_mcp.py" \
+  --transform "$source_dir/../scripts/merge_mcp_servers.py" \
   --transform "$source_dir/../scripts/mcp_registry.py" \
   --transform "$source_dir/../scripts/yaml_parser.py" \
   --transform "$source_dir/../scripts/chezmoi_lib.sh" \
@@ -64,3 +64,20 @@ chezmoi_record_artifact --id omp-mcp \
   --transform "$source_dir/../scripts/chezmoi_lib.sh" \
   --transform "$source_dir/.chezmoiscripts/run_onchange_after_07-generate-mcp-configs.sh.tmpl" \
   --consumer omp
+
+python3 "$gen" "$yaml_src" antigravity >"$tmp"
+mkdir -p "$HOME/.gemini/config"
+python3 "$source_dir/../scripts/merge_mcp_servers.py" "$tmp" "$HOME/.gemini/config/mcp_config.json"
+chezmoi_record_checksum "$HOME/.gemini/config/mcp_config.json"
+chezmoi_record_artifact --id antigravity-mcp \
+  --producer 07-generate-mcp-configs \
+  --target "$HOME/.gemini/config/mcp_config.json" --ownership-adapter json-selectors \
+  --selector mcpServers \
+  --input "$yaml_src" \
+  --transform "$gen" \
+  --transform "$source_dir/../scripts/merge_mcp_servers.py" \
+  --transform "$source_dir/../scripts/mcp_registry.py" \
+  --transform "$source_dir/../scripts/yaml_parser.py" \
+  --transform "$source_dir/../scripts/chezmoi_lib.sh" \
+  --transform "$source_dir/.chezmoiscripts/run_onchange_after_07-generate-mcp-configs.sh.tmpl" \
+  --consumer agy
