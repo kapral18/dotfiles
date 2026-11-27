@@ -84,17 +84,14 @@ Use when `~/AGENTS.md` §3 step 5 requires a review of a finished change, or whe
 
 1. Fix the scope. For a §3 step 5 review, use the task-start working-tree state, not only its starting commit.
    After `continue <topic>`, take it from the handoff note's State; if the note lacks it, use this session's start and say so.
-   For a §3 step 5 review of a later change in the same task, review only the diff against the baseline the last Verify review saved.
-   For a file missing from the baseline, diff against its task-start original, unless the baseline's `.k-review-deleted.txt` lists it and it is still absent.
-   If the baseline is gone (deleted, or lost to a reboot), review the whole task change from its starting commit and say so.
-   Exclude pre-existing hunks and untracked files unless the user included them.
-   Use saved originals or edit records to separate them; do not guess.
-   Include the task's behavior-map entry ids (`,behavior-map show <id>`) and memory writes. Otherwise, review the change the user named.
+   Exclude pre-existing hunks and untracked files unless the user included them;
+   use saved originals or edit records to separate them, never guesses.
+   Include the task's behavior-map entry ids (`,behavior-map show <id>`) and memory writes; otherwise, review the change the user named.
    For a change within write scope (`authorship.md`), include the change's impact as `~/AGENTS.md` §3 step 1 defines it.
    Add the user's request in their words, the intent in one line, the checks already run with their results, and your `Assumptions:`.
    Use the task's intent card; when a requested review has none, write one for that review's request and scope.
-   Before each round, run `,task review --session <id>` and save its JSON with the review baseline.
-   It checkpoints acceptance, not a verdict.
+   Before each round, run `,task review --round-start [--session <id>] <scoped-paths...>` and save its JSON with the review packet.
+   It checkpoints acceptance (not a verdict), starts the round timer, and for a later §3 step 5 review in the same task emits the unified diff against the saved Verify baseline (respecting `.k-review-deleted.txt` and diffing unbaselined files against `HEAD` or `/dev/null`; if `baseline_missing` is true, review the whole task change from its starting commit and say so).
    If acceptance changed, inspect the difference and rerun with `--reason "<user change or source evidence>"`;
    the first snapshot stays intact and the revision is explicit. Cite criteria as version/ID.
 2. Launch two fresh reviewers in parallel using Reviewer launch above.
@@ -107,6 +104,7 @@ Use when `~/AGENTS.md` §3 step 5 requires a review of a finished change, or whe
    later two-reviewer rounds and verify-again runs reconcile every finding fixed, rejected, or proposed so far.
    Tell the reviewers of a narrowed later round (`review_fixes.md` step 7) that it is narrowed and which files it covers.
 3. Merge criterion/fix results and findings.
+   Record round completion with `,task review --round-end <supported-finding-count> [--session <id>]` when both reviewers return (including `0` on a clean Round 1).
    Require evidence for each applicable criterion and claimed fix.
    Grouped results must name every covered ID and verify every original trigger;
    an omitted or materially unverified result cannot clear that behavior.
@@ -115,13 +113,11 @@ Use when `~/AGENTS.md` §3 step 5 requires a review of a finished change, or whe
    New behavior outside it stays a proposal.
 4. Apply supported findings within write scope using `~/.agents/skills/k-review/references/review_fixes.md`.
    Its Fix procedure (the Verify-mode steps) owns scratch copies, checks, fix-diff reviews, further two-reviewer rounds, and stopping rules.
-5. Copy every file in the reviewed scope, as it stands after the fixes, into the baseline, even when nothing was fixed:
-   a fresh directory under `/tmp` for the task's first Verify review, the existing baseline after that.
-   For a file with a fix whose review is blocked (`review_fixes.md` step 8), copy the pre-fix copy from the earliest such round that touched it instead,
-   and leave out a file that round created, so the next review still covers the fix.
-   List each reviewed path the task deleted in the baseline's `.k-review-deleted.txt`.
-   Retain that baseline only while a remaining review or agreed handoff needs it; remove it under `k-cleanup` as soon as that need ends.
-   An agreed handoff records the needed baseline's path.
+5. Save the post-Verify baseline with `,task review --save-baseline [--session <id>] [--blocked-review <path>]... <scoped-paths...>`, even when nothing was fixed.
+   It copies reviewed files into the card's `/tmp` Verify baseline, records deleted reviewed paths in `.k-review-deleted.txt`, and for any `--blocked-review` path (`review_fixes.md` step 8) restores the pre-fix copy from the earliest unreviewed fix round (or omits a file that round created) so the next review still covers the fix.
+   Retain that baseline only while a remaining review or agreed handoff needs it;
+   run `,task review --clean [--session <id>]` under `k-cleanup` as soon as that need ends.
+   An agreed handoff records the `baseline_dir` path printed by `--save-baseline`.
 6. Report the review scope, the count of fixed findings, rejected findings with one-line reasons, `Open:` items with their blockers, `Proposed:` items (`~/AGENTS.md` §3 step 8), a `Decision needed:` for each parked cause or mechanism (`review_fixes.md` step 6), and the rounds trend (`review_fixes.md` step 8).
 
 Run two-reviewer rounds without asking until `review_fixes.md` says to stop.

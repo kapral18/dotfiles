@@ -106,7 +106,7 @@ GATES: tuple[Gate, ...] = (
     Gate(
         name="verify-agent-file-sizes",
         argv=("python3", "scripts/verify_agent_file_sizes.py"),
-        prefixes=("home/exact_dot_agents/", "scripts/verify_agent_file_sizes.py"),
+        prefixes=("home/exact_dot_agents/", "home/readonly_AGENTS.md", "scripts/verify_agent_file_sizes.py"),
     ),
 )
 
@@ -182,7 +182,7 @@ TEST_RULES: tuple[TestRule, ...] = (
     ),
     TestRule(
         prefixes=("home/exact_lib/exact_,task/evidence.py",),
-        tests=("tests/test_task_evidence.py",),
+        tests=("tests/test_task_evidence.py", "tests/test_antigravity_stop_review.py", "tests/test_claude_mods.py"),
     ),
     TestRule(
         prefixes=(
@@ -235,6 +235,7 @@ TEST_RULES: tuple[TestRule, ...] = (
         prefixes=(
             "home/.chezmoidata/antigravity_hooks.json",
             "home/dot_gemini/config/hooks/executable_stop-review.py",
+            "home/exact_lib/exact_,task/main.py",
             "scripts/merge_antigravity_hooks.py",
         ),
         tests=("tests/test_antigravity_stop_review.py",),
@@ -416,6 +417,8 @@ EXTRA_TESTS: tuple[ExtraTest, ...] = (
         prefixes=(
             "scripts/tests/claude_guards.test.ts",
             "home/dot_claude/exact_guards/",
+            "home/exact_lib/exact_,task/guards.py",
+            "home/exact_lib/exact_,task/main.py",
             ".claude/hooks/",
         ),
     ),

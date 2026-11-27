@@ -38,6 +38,25 @@ export function writePaths(tool: string, input: Record<string, unknown>): string
   return [input.path, input.file_path, ...listed].filter((path): path is string => typeof path === "string" && path !== "")
 }
 
+/** The command string of a shell tool call, or undefined otherwise. */
+export function shellCommand(tool: string, input: Record<string, unknown>): string | undefined {
+  if (!isShellTool(tool)) return undefined
+  for (const key of ["command", "cmd", "CommandLine"]) {
+    const value = input[key]
+    if (typeof value === "string" && value !== "") return value
+  }
+  return undefined
+}
+
+/** The unified patch payload of an edit/apply_patch tool call, or undefined otherwise. */
+export function patchText(input: Record<string, unknown>): string | undefined {
+  for (const key of ["patch", "input"]) {
+    const value = input[key]
+    if (typeof value === "string" && value !== "") return value
+  }
+  return undefined
+}
+
 export function messageText(message: unknown): string {
   if (!message || typeof message !== "object" || !("content" in message)) return ""
   const content = (message as { content: unknown }).content

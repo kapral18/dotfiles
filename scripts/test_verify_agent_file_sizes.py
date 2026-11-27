@@ -19,20 +19,23 @@ class VerifyAgentFileSizesTest(unittest.TestCase):
         return verify_agent_file_sizes
 
     def test_oversized_reference_is_reported(self):
-        """SHOULD flag a reference markdown file at or over 20480 bytes."""
+        """SHOULD flag a reference markdown file or global SOP at or over 20480 bytes."""
         m = self._module()
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             ref_dir = repo / m.AGENT_TREE / "exact_skills" / "exact_k-x" / "exact_references"
             ref_dir.mkdir(parents=True)
+            (repo / "home").mkdir(exist_ok=True)
+            (repo / m.GLOBAL_SOP).write_text("x" * m.MAX_BYTES, encoding="utf-8")
             (ref_dir / "readonly_big.md").write_text("x" * m.MAX_BYTES, encoding="utf-8")
             (ref_dir / "readonly_small.md").write_text("x" * (m.MAX_BYTES - 1), encoding="utf-8")
             offenders = m.oversized_files(repo)
         assert [(str(path), size) for path, size in offenders] == [
+            (str(m.GLOBAL_SOP), m.MAX_BYTES),
             (
                 str(Path(m.AGENT_TREE) / "exact_skills" / "exact_k-x" / "exact_references" / "readonly_big.md"),
                 m.MAX_BYTES,
-            )
+            ),
         ]
 
     def test_skill_md_is_exempt(self):

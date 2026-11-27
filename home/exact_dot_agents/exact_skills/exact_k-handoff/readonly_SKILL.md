@@ -7,7 +7,7 @@ description: "Use when the user says handoff, save a handoff, continue, resume, 
 
 `,task handoff` stores one note per topic in `~/.local/share/agent-handoffs/<repo>/<topic>.md`, with the saving session's intent card beside it.
 Every harness reads the same files, and every worktree of a repo shares one namespace.
-Run `,task handoff --help` for the interface.
+Run `,task handoff --help` for handoff flags; full `,task` card, scope, finding, and Verify-baseline commands live in `~/.agents/skills/k-handoff/references/task-cli.md`.
 
 ## Save ("handoff X")
 

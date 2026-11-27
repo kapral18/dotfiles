@@ -32,18 +32,17 @@ This adds no stop; the Fix procedure owns the stopping rule.
 
 ## Fix procedure
 
-1. In Verify mode, before each fix round, copy the files it will touch to a fresh directory under `/tmp`.
-   If a fix needs another existing file, copy it before editing it.
-   Remove these copies as soon as their dependent reviews finish, under `k-cleanup`.
+1. In Verify mode, before each fix round, snapshot the files it will touch with `,task review --fix-start [--session <id>] <path...>`.
+   If a fix needs another existing file, run `--fix-start` with the expanded path list before editing that file.
+   `--save-baseline` and `--clean` remove superseded fix copies automatically under `k-cleanup`.
 2. Fix the supported findings together, low ones too, within write scope and Fix Scope.
    Fix the class, not the instance: when a finding can recur elsewhere (a copied rule, the same pattern), find every occurrence and fix them all,
    and remove copies when one source can serve; a copy outside Fix Scope goes under `Proposed:`.
 3. Rerun only failed and affected checks, exercise changed behavior in a local run that ends on its own (`~/AGENTS.md` §3 step 4),
    and update touched behavior-map entries.
 4. Outside Verify mode, read the fix diff once. Repair a problem it reveals within Fix Scope and rerun affected checks, then stop.
-5. In Verify mode, form the fix diff with `diff -uN <copy> <file>` for each touched file; `-N` includes new files.
+5. In Verify mode, run `,task review --fix-diff [--reason "<why>"] [--session <id>]` to checkpoint acceptance and produce the unified `diff -uN` across all touched files (new and deleted files included).
    Launch one reviewer using the Reviewer launch procedure in `~/.agents/skills/k-review/SKILL.md`; it reviews only this fix diff.
-   Checkpoint acceptance with `,task review --session <id>` as in Verify mode.
    Give the reviewer the request, acceptance snapshot, original failure cases being fixed, rerun checks, and `Open:` items.
    Give earlier findings and dispositions through the separate history file: assess source first, then reconcile before returning.
    Require a fix result with evidence for each original trigger; reconcile new supported defects too.
@@ -81,15 +80,14 @@ This adds no stop; the Fix procedure owns the stopping rule.
    no finding this task fixes is left unfixed unless its fix is blocked or it is parked (step 6), and each fix still unreviewed has a blocked review.
    A material unverified result stays `Open:` with its blocker; missing reviewer coverage is returned to that reviewer for completion, not treated as clean.
    Neither checklist membership nor a reviewer's focus may exclude a new supported defect in scope or impact.
-   Keep rounds short: aim for about 3 minutes per reviewer and 5 per round. Time a round from launch to results with `date +%s`
-   just before the launch and when the results arrive, and a reviewer with the duration the harness reports, if any.
+   Keep rounds short: aim for about 3 minutes per reviewer and 5 per round.
+   Start each round with `,task review --round-start` just before reviewer launch, record completion with `,task review --round-end <supported-finding-count>` when results arrive, and note individual reviewer durations when the harness reports them.
    When a round runs over, or two rounds in a row find the same kind of problem, write one line before the next round:
    what cost the time, and what the next round does differently.
 8. Never end your turn before the loop ends (`~/AGENTS.md` §3 step 8).
    In the final report, `Open:` holds only items a blocker you cannot clear stops, each with that blocker,
    such as a material unverified result (step 7) or a fix whose review cannot run (`Review of <fix>: <blocker>`).
-   Report fixed findings as a count, each rejected one with a one-line reason, proposed and open items, a `Decision needed:` for each parked cause or mechanism (step 6), and the rounds as a trend:
-   `Rounds: <n> (<findings per round>; <total minutes>)` on one line, with minutes from those timings, never estimated; no per-round table.
+   Report fixed findings as a count, each rejected one with a one-line reason, proposed and open items, a `Decision needed:` for each parked cause or mechanism (step 6), and the `trend` line printed by `--round-end` (`Rounds: <n> (<findings per round>; <total minutes>m)`), from recorded timings, never estimated; no per-round table.
 
 After two attempts at the same failure (`~/AGENTS.md` §3), in Verify mode continue with step 6 (replace, revert, or park);
 report a blocker only when you cannot clear it.

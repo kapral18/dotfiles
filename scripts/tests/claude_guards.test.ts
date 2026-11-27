@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { literalInvocations } from '../../home/dot_claude/exact_guards/shell'
@@ -7,12 +7,13 @@ import { literalInvocations } from '../../home/dot_claude/exact_guards/shell'
 const root = realpathSync(mkdtempSync('/tmp/claude-guards-test-'))
 const home = join(root, 'home')
 const state = join(root, 'tmp')
+const taskStore = join(root, 'task-store')
 const guardState = join(state, 'claude-guards')
+const repoTaskMain = resolve(import.meta.dir, '../../home/exact_lib/exact_,task/main.py')
 mkdirSync(join(home, 'bin'), { recursive: true })
-// ,task and the behavior map, as the guards call them from ~/bin: ,task records each call, `affected` prints $HOME/affected.
-writeFileSync(join(home, 'bin', ',task'), '#!/bin/sh\necho "$*" >>"$HOME/task-calls"\nexit 0\n')
+// Real `,task` backed by an isolated store, plus stubbed `,behavior-map` and `chezmoi` on PATH.
+writeFileSync(join(home, 'bin', ',task'), `#!/bin/sh\nexec python3 '${repoTaskMain}' "$@"\n`)
 writeFileSync(join(home, 'bin', ',behavior-map'), '#!/bin/sh\n[ -f "$HOME/affected" ] && cat "$HOME/affected"\nexit 0\n')
-// chezmoi on PATH: `managed` lists $HOME/.zshrc; `source-path <target>` names its source.
 writeFileSync(join(home, 'bin', 'chezmoi'), '#!/bin/sh\ncase "$1" in managed) echo "$HOME/.zshrc" ;; source-path) [ -n "$2" ] && echo "/src/dot_zshrc" || echo /nonexistent ;; esac\n')
 for (const tool of [',task', ',behavior-map', 'chezmoi']) chmodSync(join(home, 'bin', tool), 0o755)
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -25,9 +26,11 @@ const SCRIPTS = {
 
 type Out = { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string; additionalContext?: string } }
 
-// One command-hook run, as Claude Code makes it: the payload on stdin, the answer on stdout.
 const hook = (script: string, payload: object): Out => {
-  const done = Bun.spawnSync([process.execPath, script], { stdin: Buffer.from(JSON.stringify(payload)), env: { ...process.env, HOME: home, TMPDIR: state, PATH: `${join(home, 'bin')}:${process.env.PATH}` } })
+  const done = Bun.spawnSync([process.execPath, script], {
+    stdin: Buffer.from(JSON.stringify(payload)),
+    env: { ...process.env, HOME: home, TMPDIR: state, AGENT_TASK_DIR: taskStore, PATH: `${join(home, 'bin')}:${process.env.PATH}` },
+  })
   return JSON.parse(done.stdout.toString()) as Out
 }
 const bash = (command: string, extra: Record<string, unknown> = {}) => ({
@@ -44,12 +47,16 @@ test('shell commands split into literal command lists; other syntax stays opaque
   }
 })
 
-test('a refusal ends the guard chain before ,task records the call', () => {
-  rmSync(join(home, 'task-calls'), { force: true })
-  expect(denial(hook(SCRIPTS.guards, bash('pass show work/token')))).toMatch(/common secret-output command/)
-  expect(readFileSync(join(home, 'task-calls'), 'utf8')).not.toContain('hook claude')
-  expect(hook(SCRIPTS.guards, bash('git status'))).toEqual({})
-  expect(readFileSync(join(home, 'task-calls'), 'utf8')).toContain('hook claude')
+test('a refusal ends the guard chain before ,task records a pending snapshot', () => {
+  rmSync(taskStore, { recursive: true, force: true })
+  expect(denial(hook(SCRIPTS.guards, bash('pass show work/token', { session_id: 's-refuse', tool_use_id: 'refused-call' })))).toMatch(/common secret-output command/)
+  const stateFiles = existsSync(taskStore) ? readdirSync(taskStore, { recursive: true }).map(String).filter(p => p.endsWith('state.json')) : []
+  for (const rel of stateFiles) {
+    expect(readFileSync(join(taskStore, rel), 'utf8')).not.toContain('refused-call')
+  }
+  expect(hook(SCRIPTS.guards, bash('git status', { session_id: 's-refuse', tool_use_id: 'allowed-call' }))).toEqual({})
+  const afterFiles = readdirSync(taskStore, { recursive: true }).map(String).filter(p => p.endsWith('state.json'))
+  expect(afterFiles.some(rel => readFileSync(join(taskStore, rel), 'utf8').includes('allowed-call'))).toBe(true)
 })
 
 test('logs each call that ran, for stop-review, until the session ends', () => {
@@ -66,9 +73,10 @@ describe('sop-guard', () => {
   test('refuses an edit of a chezmoi-managed target, also through a symlink, and names its source', () => {
     writeFileSync(join(home, '.zshrc'), '')
     symlinkSync(join(home, '.zshrc'), join(home, 'zshrc-link'))
-    const edit = (file_path: string) => ({ session_id: 's1', cwd: root, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path }, tool_use_id: 'e1' })
+    const edit = (file_path: string, session_id = 's-chezmoi') => ({ session_id, cwd: root, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path }, tool_use_id: 'e1' })
     for (const path of ['.zshrc', 'zshrc-link']) expect(denial(hook(SCRIPTS.guards, edit(join(home, path)))), path).toMatch(/managed by chezmoi.*\/src\/dot_zshrc/)
-    for (const path of ['other', 'new/file.ts']) expect(denial(hook(SCRIPTS.guards, edit(join(home, path)))), path).toBeUndefined()
+    // Unmanaged paths are not refused by sop-guard (subagent calls skip card-refusal).
+    for (const path of ['other', 'new/file.ts']) expect(denial(hook(SCRIPTS.guards, { ...edit(join(home, path)), agent_id: 'sub' })), path).toBeUndefined()
   })
 
   test('refuses a secret-output command, also after a Code Mode cd prefix', () => {
@@ -101,7 +109,6 @@ test('dotfiles-guard refuses the checks reserved for the human, read as commands
 })
 
 describe('behavior-map-guard', () => {
-  // Git reports a non-scratch worktree containing the real temporary fixture.
   const repo = '/'
   writeFileSync(join(home, 'bin', 'git'), `#!/bin/sh
 case "$1 $2" in
@@ -111,7 +118,7 @@ case "$1 $2" in
 esac
 `, { mode: 0o755 })
   const edit = (event: string, session = 's1') => ({
-    session_id: session, cwd: repo, hook_event_name: event, tool_name: 'Edit', tool_input: { file_path: join(repo, 'src', 'a.ts') }, tool_use_id: 'e1',
+    session_id: session, cwd: repo, hook_event_name: event, tool_name: 'Edit', tool_input: { file_path: join(repo, 'src', 'a.ts') }, tool_use_id: 'e1', agent_id: 'sub',
   })
 
   test('refuses an edit in an unmapped directory once per session', () => {

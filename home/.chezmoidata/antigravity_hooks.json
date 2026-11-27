@@ -1,5 +1,38 @@
 {
   "antigravity_hooks": {
+    "intent-guard": {
+      "PreInvocation": [
+        {
+          "type": "command",
+          "command": "\"$HOME/bin/,task\" hook antigravity",
+          "timeout": 15
+        }
+      ],
+      "PreToolUse": [
+        {
+          "matcher": "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "\"$HOME/bin/,task\" hook antigravity",
+              "timeout": 15
+            }
+          ]
+        }
+      ],
+      "PostToolUse": [
+        {
+          "matcher": "run_command|edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "\"$HOME/bin/,task\" hook antigravity",
+              "timeout": 15
+            }
+          ]
+        }
+      ]
+    },
     "stop-review": {
       "Stop": [
         {

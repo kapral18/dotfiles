@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import io
 import json
 import multiprocessing
@@ -536,12 +537,386 @@ class TestTask(unittest.TestCase):
         for text in ("No rush, also add a docs page", "don't forget the tests", "use pandas instead of csv"):
             self.assertNotIn("corrects you", self.hook("prompt", text=text)["context"], text)
 
-    def test_SHOULD_keep_plain_double_star_and_dunder_scope_entries(self):
+    def test_SHOULD_keep_plain_double_star_dunder_and_comma_prefixed_scope_entries(self):
         self.hook("prompt", text="go")
-        self.run_task("card", "set", stdin="Goal: g\nDone when: d\nScope: **/tests/**, __init__.py\n")
+        self.run_task(
+            "card",
+            "set",
+            stdin="Goal: g\nDone when: d\nScope: **/tests/**, __init__.py, home/exact_lib/exact_,task/\n",
+        )
         card = json.loads(self.run_task("card", "show", "--json").stdout)
-        self.assertEqual(card["scope"], ["**/tests/**", "__init__.py"])
-        self.assertEqual(self.run_task("scope", "check", "tests/u.py", "src/tests/t.py", "__init__.py").returncode, 0)
+        self.assertEqual(card["scope"], ["**/tests/**", "__init__.py", "home/exact_lib/exact_,task/"])
+        self.assertEqual(
+            self.run_task(
+                "scope", "check", "tests/u.py", "src/tests/t.py", "__init__.py", "home/exact_lib/exact_,task/main.py"
+            ).returncode,
+            0,
+        )
+
+    def test_SHOULD_manage_verify_baselines_fix_diffs_blocked_reviews_timers_and_cleanup(self):
+        def slot(directory: Path, rel: str) -> Path:
+            return directory / hashlib.sha256(rel.encode("utf-8")).hexdigest()
+
+        (self.repo / "src").mkdir()
+        (self.repo / "src/a.py").write_text("line1\n")
+        (self.repo / "src/gone.py").write_text("old\n")
+        (self.repo / "src/restored.py").write_text("tracked\n")
+        (self.repo / "tracked_dir").mkdir()
+        (self.repo / "tracked_dir/f.py").write_text("tree\n")
+        subprocess.run(
+            ["git", "-C", str(self.repo), "add", "src/restored.py", "tracked_dir/f.py"], check=True, env=self.env
+        )
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", "track restored"], check=True, env=self.env)
+        (self.repo / "src/restored.py").unlink()
+        shutil.rmtree(self.repo / "tracked_dir")
+        os.symlink("../outside-v1", self.repo / "src/link.py")
+        self.set_card()
+
+        # Invalid paths (existing/deleted/trailing-slash dirs, '.', outside worktree) fail closed before saving state.
+        self.assertNotEqual(self.run_task("review", "--fix-start", "src/").returncode, 0)
+        self.assertNotEqual(self.run_task("review", "--fix-start", "missing_dir/").returncode, 0)
+        self.assertNotEqual(self.run_task("review", "--fix-start", "tracked_dir").returncode, 0)
+        self.assertNotEqual(self.run_task("review", "--round-start", "tracked_dir").returncode, 0)
+        self.assertNotEqual(self.run_task("review", "--round-start", ".").returncode, 0)
+
+        started = json.loads(self.run_task("review", "--round-start", "src/a.py").stdout)
+        self.assertIsNone(started["baseline_dir"])
+        self.assertEqual(started["reviews"][0]["version"], 1)
+        # Failing --fix-diff without an active --fix-start must not commit an orphaned acceptance revision.
+        self.run_task("card", "set", stdin=CARD.replace("report page.", "report page with headers."))
+        self.assertNotEqual(self.run_task("review", "--fix-diff", "--reason", "orphan").returncode, 0)
+        self.assertEqual(len(json.loads(self.run_task("card", "show", "--json").stdout)["reviews"]), 1)
+
+        snap = json.loads(self.run_task("review", "--fix-start", "src/a.py").stdout)
+        self.assertTrue(Path(snap["fix_dir"]).is_dir())
+        (self.repo / "src/a.py").write_text("line1\nline2\n")
+        # Expanding --fix-start mid-round preserves src/a.py's pre-fix snapshot.
+        self.run_task(
+            "review", "--fix-start", "src/a.py", "src/new.py", "src/gone.py", "src/link.py", "src/restored.py"
+        )
+        (self.repo / "src/new.py").write_text("created\n")
+        (self.repo / "src/gone.py").unlink()
+        (self.repo / "src/restored.py").write_text("tracked\n")
+        (self.repo / "src/link.py").unlink()
+        os.symlink("../outside-v2", self.repo / "src/link.py")
+        # Rewriting the card mid-Verify preserves verify_state across --fix-diff --reason and --round-end.
+        self.run_task("card", "set", stdin=CARD.replace("report page.", "report page with tests."))
+
+        fix_packet = json.loads(self.run_task("review", "--fix-diff", "--reason", "clarified reading").stdout)
+        self.assertEqual(fix_packet["reviews"][-1]["version"], 2)
+        self.assertIn("+line2", fix_packet["diff"])
+        self.assertIn("+created", fix_packet["diff"])
+        self.assertIn("-old", fix_packet["diff"])
+        self.assertIn("+tracked", fix_packet["diff"])
+        self.assertIn("+symlink -> ../outside-v2", fix_packet["diff"])
+
+        # Lost snapshot copy or /tmp fix dir fails closed before committing another acceptance revision.
+        self.run_task("card", "set", stdin=CARD.replace("report page.", "report page with missing-tmp."))
+        slot(Path(snap["fix_dir"]), "src/a.py").unlink()
+        self.assertNotEqual(self.run_task("review", "--fix-diff", "--reason", "missing-copy").returncode, 0)
+        self.assertEqual(len(json.loads(self.run_task("card", "show", "--json").stdout)["reviews"]), 2)
+        shutil.rmtree(Path(snap["fix_dir"]))
+        self.assertNotEqual(self.run_task("review", "--fix-diff", "--reason", "missing-tmp").returncode, 0)
+        self.assertEqual(len(json.loads(self.run_task("card", "show", "--json").stdout)["reviews"]), 2)
+        self.run_task("card", "set", stdin=CARD.replace("report page.", "report page with tests."))
+
+        ended = json.loads(self.run_task("review", "--round-end", "2").stdout)
+        self.assertRegex(ended["trend"], r"^Rounds: 1 \(2; \d+m\)$")
+
+        # Blocked review on src/a.py, src/new.py, and src/restored.py preserves pre-fix state in baseline; src/gone.py is recorded deleted.
+        saved = json.loads(
+            self.run_task(
+                "review",
+                "--save-baseline",
+                "--blocked-review",
+                "src/a.py",
+                "--blocked-review",
+                "src/new.py",
+                "--blocked-review",
+                "src/restored.py",
+                "src/a.py",
+                "src/new.py",
+                "src/gone.py",
+                "src/link.py",
+                "src/restored.py",
+            ).stdout
+        )
+        baseline_dir = Path(saved["baseline_dir"])
+        self.assertEqual(saved["deleted"], ["src/gone.py", "src/new.py", "src/restored.py"])
+        self.assertEqual(slot(baseline_dir, "src/a.py").read_text(), "line1\n")
+        self.assertFalse(slot(baseline_dir, "src/new.py").exists())
+        self.assertTrue(slot(baseline_dir, "src/link.py").is_symlink())
+
+        # Even if src/new.py is committed before the next round, it still diffs against /dev/null.
+        subprocess.run(["git", "-C", str(self.repo), "add", "src/new.py"], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", "commit new"], check=True, env=self.env)
+
+        # Invalid --round-start path fails closed before committing acceptance or starting round_started_at.
+        self.run_task("card", "set", stdin=CARD.replace("report page.", "report page bad round path."))
+        self.assertNotEqual(self.run_task("review", "--round-start", "--reason", "bad", "/etc/hosts").returncode, 0)
+        bad_card = json.loads(self.run_task("card", "show", "--json").stdout)
+        self.assertEqual(len(bad_card["reviews"]), 2)
+        self.assertNotIn("round_started_at", bad_card["verify_state"])
+        self.run_task("card", "set", stdin=CARD.replace("report page.", "report page with tests."))
+
+        # Next round-start diffs live tree against baseline and resets the round counter for the new Verify cycle.
+        next_round = json.loads(
+            self.run_task(
+                "review", "--round-start", "src/a.py", "src/new.py", "src/gone.py", "src/link.py", "src/restored.py"
+            ).stdout
+        )
+        self.assertIn("+line2", next_round["diff"])
+        self.assertIn("+created", next_round["diff"])
+        self.assertIn("+tracked", next_round["diff"])
+        self.assertNotIn("gone.py", next_round["diff"])
+        self.assertNotIn("link.py", next_round["diff"])
+        next_end = json.loads(self.run_task("review", "--round-end", "0").stdout)
+        self.assertEqual(next_end["round"], 1)
+        self.assertRegex(next_end["trend"], r"^Rounds: 1 \(0; \d+m\)$")
+
+        # Lost unreviewed snapshot copy fails --save-baseline --blocked-review closed instead of silently dropping coverage.
+        slot(baseline_dir.parent / "unreviewed", "src/a.py").unlink()
+        self.assertNotEqual(
+            self.run_task("review", "--save-baseline", "--blocked-review", "src/a.py", "src/a.py").returncode, 0
+        )
+
+        # Deleted baselined directory (without trailing '/') fails closed on --round-start and --save-baseline.
+        shutil.rmtree(self.repo / "src")
+        self.assertNotEqual(self.run_task("review", "--round-start", "src").returncode, 0)
+        self.assertNotEqual(self.run_task("review", "--save-baseline", "src").returncode, 0)
+
+        # File replacing a tracked/baselined directory diffs cleanly against /dev/null, clears stale descendants even on
+        # single-path save, and can later be deleted cleanly despite HEAD:src being a Git tree.
+        (self.repo / "src").write_text("file-not-dir\n")
+        file_replaces_dir = json.loads(self.run_task("review", "--round-start", "src").stdout)
+        self.assertIn("+file-not-dir", file_replaces_dir["diff"])
+        self.assertNotIn("-tracked", file_replaces_dir["diff"])
+        self.assertEqual(self.run_task("review", "--save-baseline", "src").returncode, 0)
+        self.assertFalse(slot(baseline_dir, "src/a.py").exists())
+        self.assertEqual(json.loads(self.run_task("review", "--round-start", "src", "src/a.py").stdout)["diff"], "")
+        (self.repo / "src").unlink()
+        del_after_replace = json.loads(self.run_task("review", "--round-start", "src").stdout)
+        self.assertIn("-file-not-dir", del_after_replace["diff"])
+        self.assertEqual(self.run_task("review", "--save-baseline", "src").returncode, 0)
+        (self.repo / "src").write_text("file-not-dir\n")
+        self.assertEqual(self.run_task("review", "--save-baseline", "src").returncode, 0)
+
+        # Directory replacing a baselined file diffs/clears the replaced file cleanly (both explicitly and via child save).
+        (self.repo / "src").unlink()
+        (self.repo / "src").mkdir()
+        (self.repo / "src/a.py").write_text("back\n")
+        dir_replaces_file = json.loads(self.run_task("review", "--round-start", "src", "src/a.py").stdout)
+        self.assertIn("-file-not-dir", dir_replaces_file["diff"])
+        self.assertIn("+back", dir_replaces_file["diff"])
+        # Order-independent explicit save (child before dir) clears src without marking a HEAD tree in .k-review-deleted.txt.
+        saved_dir_replace = json.loads(self.run_task("review", "--save-baseline", "src/a.py", "src").stdout)
+        self.assertNotIn("src", saved_dir_replace["deleted"])
+        self.assertEqual(slot(baseline_dir, "src/a.py").read_text(), "back\n")
+        self.assertFalse(slot(baseline_dir, "src").exists())
+        shutil.rmtree(self.repo / "src")
+        self.assertNotEqual(self.run_task("review", "--round-start", "src").returncode, 0)
+        (self.repo / "src").write_text("file-not-dir\n")
+        recreated = json.loads(self.run_task("review", "--round-start", "src").stdout)
+        self.assertIn("+file-not-dir", recreated["diff"])
+
+        # Replacing an unbaselined glob-bearing HEAD blob with a directory + staged child diffs only the deleted blob,
+        # and saving only the child does not mark the unbaselined HEAD blob as deleted.
+        (self.repo / "app").mkdir()
+        (self.repo / "app/[id]").write_text("old-blob\n")
+        subprocess.run(["git", "-C", str(self.repo), "add", "app/[id]"], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", "track blob"], check=True, env=self.env)
+        (self.repo / "app/[id]").unlink()
+        (self.repo / "app/[id]").mkdir()
+        (self.repo / "app/[id]/page.tsx").write_text("child\n")
+        subprocess.run(["git", "-C", str(self.repo), "add", "app/[id]/page.tsx"], check=True, env=self.env)
+        saved_child = json.loads(self.run_task("review", "--save-baseline", "app/[id]/page.tsx").stdout)
+        self.assertNotIn("app/[id]", saved_child["deleted"])
+        blob_diff = json.loads(self.run_task("review", "--round-start", "app/[id]").stdout)
+        self.assertIn("-old-blob", blob_diff["diff"])
+        self.assertNotIn("+child", blob_diff["diff"])
+        # Deleting the replacement dir still allows reviewing and baselining the deleted HEAD blob despite baselined child.
+        shutil.rmtree(self.repo / "app/[id]")
+        blob_del = json.loads(self.run_task("review", "--round-start", "app/[id]").stdout)
+        self.assertIn("-old-blob", blob_del["diff"])
+        self.assertNotIn("+child", blob_del["diff"])
+        saved_blob_del = json.loads(self.run_task("review", "--save-baseline", "app/[id]").stdout)
+        self.assertIn("app/[id]", saved_blob_del["deleted"])
+        self.assertEqual(json.loads(self.run_task("review", "--round-start", "app/[id]").stdout)["diff"], "")
+
+        # Blocked review on a non-blob live directory that replaced a baselined file does not enter .k-review-deleted.txt.
+        self.assertEqual(self.run_task("review", "--save-baseline", "src").returncode, 0)
+        (self.repo / "src").unlink()
+        (self.repo / "src").mkdir()
+        self.assertEqual(self.run_task("review", "--fix-start", "src").returncode, 0)
+        blocked_dir = json.loads(self.run_task("review", "--save-baseline", "--blocked-review", "src", "src").stdout)
+        self.assertNotIn("src", blocked_dir["deleted"])
+        shutil.rmtree(self.repo / "src")
+        self.assertNotEqual(self.run_task("review", "--round-start", "src").returncode, 0)
+
+        # An absent path recorded by --fix-start that later becomes a directory still fails closed.
+        self.assertEqual(self.run_task("review", "--fix-start", "later_dir").returncode, 0)
+        (self.repo / "later_dir").mkdir()
+        self.assertNotEqual(self.run_task("review", "--round-start", "later_dir").returncode, 0)
+        self.assertNotEqual(self.run_task("review", "--save-baseline", "later_dir").returncode, 0)
+
+        # Flat hash slots isolate baselined symlinks from descendant paths so unrelated snapshots stay intact.
+        (self.repo / "real").mkdir()
+        (self.repo / "real/a.py").write_text("keep\n")
+        os.symlink("real", self.repo / "alias")
+        self.assertEqual(self.run_task("review", "--save-baseline", "real/a.py", "alias").returncode, 0)
+        (self.repo / "alias").unlink()
+        self.assertEqual(self.run_task("review", "--save-baseline", "alias/a.py").returncode, 0)
+        self.assertEqual(slot(baseline_dir, "real/a.py").read_text(), "keep\n")
+
+        # External /tmp baseline eviction drops stale baselined_paths so a later dir at an evicted path fails closed.
+        (self.repo / "ghost.txt").write_text("old\n")
+        self.assertEqual(self.run_task("review", "--save-baseline", "ghost.txt").returncode, 0)
+        shutil.rmtree(baseline_dir)
+        self.assertEqual(self.run_task("review", "--save-baseline", "real/a.py").returncode, 0)
+        (self.repo / "ghost.txt").unlink()
+        (self.repo / "ghost.txt").mkdir()
+        self.assertNotEqual(self.run_task("review", "--round-start", "ghost.txt").returncode, 0)
+
+        cleaned = json.loads(self.run_task("review", "--clean").stdout)
+        self.assertFalse(Path(cleaned["cleaned"]).exists())
+
+        # Verify commands also work in a non-Git directory using cwd as the review root.
+        nongit = Path(self.tmp.name) / "nongit"
+        nongit.mkdir()
+        (nongit / "note.txt").write_text("v1\n")
+        self.assertEqual(self.run_task("card", "set", stdin=CARD, cwd=nongit).returncode, 0)
+        self.assertEqual(self.run_task("review", "--fix-start", "note.txt", cwd=nongit).returncode, 0)
+        (nongit / "note.txt").write_text("v1\nv2\n")
+        ng_diff = json.loads(self.run_task("review", "--fix-diff", cwd=nongit).stdout)
+        self.assertIn("+v2", ng_diff["diff"])
+        self.assertEqual(self.run_task("review", "--save-baseline", "note.txt", cwd=nongit).returncode, 0)
+        self.assertEqual(self.run_task("review", "--round-start", "note.txt", cwd=nongit).returncode, 0)
+        self.assertEqual(self.run_task("review", "--clean", cwd=nongit).returncode, 0)
+
+    def test_SHOULD_speak_antigravity_hook_json_and_ask_on_unsafe_pretool_calls(self):
+        self.run_task("pref", "add", "Keep responses concise")
+        transcript = Path(self.tmp.name) / "agy-transcript.jsonl"
+        transcript.write_text(
+            json.dumps(
+                {
+                    "step_index": 0,
+                    "type": "USER_INPUT",
+                    "source": "USER_EXPLICIT",
+                    "content": "<USER_REQUEST>\nadd export\n</USER_REQUEST>",
+                }
+            )
+            + "\n"
+        )
+        base = {
+            "conversationId": "agy-1",
+            "cwd": str(self.repo),
+            "workspacePaths": [str(self.repo)],
+            "transcriptPath": str(transcript),
+        }
+        first_pre = self.hook("antigravity", **base, hookEventName="PreInvocation", invocationNum=0)
+        self.assertIn("Keep responses concise", first_pre["injectSteps"][0]["systemMessage"]["systemMessage"])
+        # Subsequent PreInvocation in the same turn injects nothing until PostToolUse queues a note.
+        self.assertEqual(self.hook("antigravity", **base, hookEventName="PreInvocation", invocationNum=1), {})
+
+        # Promptless subagents do not register as sessions or trigger card-refusal, while sop-guard still enforces.
+        sub_tx = Path(self.tmp.name) / "agy-sub-transcript.jsonl"
+        sub_tx.write_text(
+            json.dumps({"step_index": 0, "type": "SYSTEM_MESSAGE", "source": "SYSTEM", "content": "[Message] review"})
+            + "\n"
+        )
+        sub_base = {
+            "conversationId": "agy-sub",
+            "cwd": str(self.repo),
+            "workspacePaths": [str(self.repo)],
+            "transcriptPath": str(sub_tx),
+        }
+        self.assertEqual(self.hook("antigravity", **sub_base, hookEventName="PreInvocation", invocationNum=0), {})
+        self.assertEqual(self.hook("antigravity", **sub_base, hookEventName="PreInvocation", invocationNum=1), {})
+        sub_secret = self.hook(
+            "antigravity",
+            **sub_base,
+            hookEventName="PreToolUse",
+            toolCall={"id": "s1", "name": "run_command", "args": {"CommandLine": "pass show work/token"}},
+        )
+        self.assertEqual(sub_secret["decision"], "deny")
+        self.assertEqual(
+            self.hook("antigravity", **sub_base, hookEventName="Stop", answer="Open: blocker"),
+            {},
+        )
+        self.assertNotIn("agy-sub", self.run_task("board").stdout)
+
+        denied = self.hook(
+            "antigravity",
+            **base,
+            hookEventName="PreToolUse",
+            toolCall={"id": "t1", "name": "edit_file", "args": {"Path": str(self.repo / "src/a.py")}},
+        )
+        self.assertEqual(denied["decision"], "deny")
+
+        self.run_task("card", "set", "--session", "agy-1", stdin=CARD)
+        allowed = self.hook(
+            "antigravity",
+            **base,
+            hookEventName="PreToolUse",
+            toolCall={"id": "t2", "name": "edit_file", "args": {"Path": str(self.repo / "docs/out.md")}},
+        )
+        self.assertEqual(allowed, {"decision": "allow"})
+        bypass_ask = self.hook(
+            "antigravity",
+            **base,
+            hookEventName="PreToolUse",
+            toolCall={"id": "t3", "name": "run_command", "args": {"CommandLine": "ls", "BypassSandbox": True}},
+        )
+        self.assertEqual(bypass_ask, {"decision": "ask"})
+        outside_ask = self.hook(
+            "antigravity",
+            **base,
+            hookEventName="PreToolUse",
+            toolCall={"id": "t4", "name": "edit_file", "args": {"Path": "/etc/hosts"}},
+        )
+        self.assertEqual(outside_ask, {"decision": "ask"})
+        escape_link = self.repo / "escape_link"
+        os.symlink("/etc/hosts", escape_link)
+        self.assertEqual(
+            self.hook(
+                "antigravity",
+                **base,
+                hookEventName="PreToolUse",
+                toolCall={"id": "t5", "name": "edit_file", "args": {"Path": str(escape_link)}},
+            ),
+            {"decision": "ask"},
+        )
+
+        (self.repo / "docs").mkdir(exist_ok=True)
+        (self.repo / "docs/out.md").write_text("hi\n")
+        post = self.hook(
+            "antigravity",
+            **base,
+            hookEventName="PostToolUse",
+            toolCall={"id": "t2", "name": "edit_file", "args": {"Path": str(self.repo / "docs/out.md")}},
+        )
+        self.assertEqual(post, {})
+        queued = self.hook("antigravity", **base, hookEventName="PreInvocation", invocationNum=2)
+        self.assertIn("outside the card's `Scope:`", queued["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+        # Backgrounded run_command settles writes at Stop.
+        self.hook(
+            "antigravity",
+            **base,
+            hookEventName="PreToolUse",
+            toolCall={"id": "bg1", "name": "run_command", "args": {"CommandLine": "sleep 1 && echo bg > docs/bg.md"}},
+        )
+        self.hook(
+            "antigravity",
+            **base,
+            hookEventName="PostToolUse",
+            toolCall={"id": "bg1", "name": "run_command", "args": {"CommandLine": "sleep 1 && echo bg > docs/bg.md"}},
+            result="Tool is running as a background task with task id: task-9",
+        )
+        (self.repo / "docs/bg.md").write_text("bg\n")
+        stop_bg = self.hook("antigravity", **base, hookEventName="Stop", answer="done")
+        self.assertEqual(stop_bg["decision"], "continue")
+        self.assertIn("docs/bg.md", stop_bg["reason"])
 
     def test_SHOULD_name_the_session_id_when_another_session_shares_the_worktree(self):
         self.hook("prompt", session="old", text="earlier task")
@@ -1353,9 +1728,10 @@ class TestTask(unittest.TestCase):
         self.assertEqual(self.hook("stop", answer="done"), {})
         self.run_task("scope", "add", "docs/x.md", "--reason", "the button needs a doc link")
         self.assertEqual(self.hook("stop", answer="done"), {})
-        # The rewrite still ends with a question: it repeats the first fire without counting as one.
-        for answer, fired, rewrite in (("first", True, False), ("rewrite", True, True), ("next turn", True, False)):
-            self.hook("evidence", answer=answer, format={"question": fired}, rewrite=rewrite)
+        # Empty answer does not log format:*; rewrite repeats the first fire without counting as one.
+        self.hook("evidence", answer="", prompt="check", active=True)
+        for answer, rewrite in (("Should I push?", False), ("Should I push?", True), ("Want me to push?", False)):
+            self.hook("evidence", answer=answer, prompt="check", active=True, rewrite=rewrite)
 
         counts = self.guard_counts()
 
@@ -1847,6 +2223,108 @@ class TestTaskHookLimits(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HOME": str(home), "AGENT_TASK_DIR": str(store)}):
             self.assertFalse(self.task.scratch(str(store / "card.json")))
             self.assertFalse(self.task.scratch(str(home / ".claude/projects/x.jsonl")))
+
+    def test_sop_edit_catches_managed_symlinks_to_external_or_broken_targets(self):
+        fake_home = self.base / "home"
+        fake_home.mkdir()
+        source_repo = fake_home / ".local/share/chezmoi"
+        source_repo.mkdir(parents=True)
+        subprocess.run(["git", "-C", str(source_repo), "init", "-q"], check=True)
+        managed_file = fake_home / "AGENTS.md"
+        managed_file.write_text("rules\n")
+        nested_dir = fake_home / "cfg/nested"
+        nested_dir.mkdir(parents=True)
+        dir_sym = nested_dir / "sym"
+        os.symlink(fake_home / "target_dir", dir_sym)
+        (fake_home / "target_dir").mkdir()
+        ext_link = fake_home / "ext-link"
+        os.symlink("/etc/hosts", ext_link)
+        broken_link = fake_home / "broken-link"
+        os.symlink("/nonexistent/target", broken_link)
+        unmanaged_link = fake_home / "alias-link"
+        os.symlink(managed_file, unmanaged_link)
+        src_file = source_repo / "home/AGENTS.md"
+        src_file.parent.mkdir(parents=True)
+        src_file.write_text("rules\n")
+
+        fake_bin = self.base / "bin"
+        fake_bin.mkdir()
+        chezmoi_bin = fake_bin / "chezmoi"
+        chezmoi_bin.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$1" = "managed" ]; then printf "%s\\n%s\\n%s\\n" "{managed_file}" "{ext_link}" "{broken_link}"; exit 0; fi\n'
+            f'if [ "$1" = "source-path" ] && [ $# -eq 1 ]; then printf "%s\\n" "{source_repo}"; exit 0; fi\n'
+            f'if [ "$1" = "source-path" ]; then printf "%s\\n" "{src_file}"; exit 0; fi\n'
+            "exit 1\n"
+        )
+        chezmoi_bin.chmod(0o755)
+        logged: list[tuple[str, str]] = []
+        env = {"HOME": str(fake_home), "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+        with mock.patch.dict(os.environ, env):
+            self.assertIn(
+                "managed by chezmoi",
+                self.task.tool_guards._check_sop_edit(str(ext_link), lambda *a: logged.append(a)) or "",
+            )
+            self.assertIn(
+                "managed by chezmoi",
+                self.task.tool_guards._check_sop_edit(str(broken_link), lambda *a: logged.append(a)) or "",
+            )
+            self.assertIn(
+                "managed by chezmoi",
+                self.task.tool_guards._check_sop_edit(str(unmanaged_link), lambda *a: logged.append(a)) or "",
+            )
+            self.assertIn(
+                "managed by chezmoi",
+                self.task.tool_guards._check_sop_edit(f"{dir_sym}/../AGENTS.md", lambda *a: logged.append(a)) or "",
+            )
+            self.assertIsNone(self.task.tool_guards._check_sop_edit(str(src_file), lambda *a: logged.append(a)))
+
+    def test_agy_pretool_pass_decision_asks_when_outside_symlink_points_into_workspace(self):
+        repo = self.base / "repo"
+        repo.mkdir()
+        target = repo / "a.py"
+        target.write_text("ok\n")
+        outside = self.base / "outside"
+        (outside / "sub").mkdir(parents=True)
+        (outside / "secret.txt").write_text("secret\n")
+        dir_sym = repo / "dir_sym"
+        os.symlink(outside / "sub", dir_sym)
+        outside_link = self.base / "outside_link"
+        os.symlink(target, outside_link)
+        with mock.patch.object(self.task, "scratch", return_value=False):
+            for raw in (str(outside_link), f"{dir_sym}/../secret.txt"):
+                payload = {
+                    "workspacePaths": [str(repo)],
+                    "toolCall": {"name": "edit_file", "args": {"Path": raw}},
+                }
+                self.assertEqual(self.task._agy_pretool_pass_decision(payload, repo), {"decision": "ask"}, raw)
+
+    def test_antigravity_pretool_lock_timeout_returns_ask_never_allow(self):
+        directory = self.task.task_dir(self.base)
+        directory.mkdir(parents=True)
+        payload = {
+            "hookEventName": "PreToolUse",
+            "conversationId": "agy-lock",
+            "cwd": str(self.base),
+            "workspacePaths": [str(self.base)],
+            "toolCall": {"id": "c1", "name": "run_command", "args": {"CommandLine": "pass show work/token"}},
+        }
+        with (directory / ".lock").open("a") as held, mock.patch.object(self.task, "LOCK_WAIT", 0.05):
+            fcntl.flock(held, fcntl.LOCK_EX)
+            code, out = self.run_main("hook", "antigravity", "--input", json.dumps(payload))
+        self.assertEqual((code, json.loads(out)), (0, {"decision": "ask"}))
+
+    def test_extract_agy_request_falls_back_on_truncated_wrapper(self):
+        for content, truncated in (
+            ("<USER_REQUEST>\nNo, stop that...", True),
+            ("<ADDITIONAL_METADATA>\nhuge metadata...", True),
+            ("Please fix X and never touch...", True),
+            ("<USER_REQUEST>\nUnclosed request", False),
+        ):
+            self.assertEqual(
+                self.task._extract_agy_request(content, "No, stop that full prompt", truncated=truncated),
+                "No, stop that full prompt",
+            )
 
 
 if __name__ == "__main__":

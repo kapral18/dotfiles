@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -33,6 +34,7 @@ from pathlib import Path
 from typing import Iterable
 
 import evidence
+import guards as tool_guards
 
 # A session that prompted within this many seconds may still be writing a card here.
 RECENT = 6 * 3600
@@ -45,9 +47,24 @@ CARD_SOFT_LIMIT = 2048
 SCOPE_CHANGES_SHOWN = 5
 SNAPSHOT_VERSION = 4
 # Harnesses whose command hooks send their own JSON payload (`,task hook <harness>`).
-NATIVE_HARNESSES = ("codex", "claude")
-SHELL_TOOLS = frozenset({"bash", "shell", "exec_command", "write_stdin", "python", "powershell", "eval"})
-WRITE_TOOLS = frozenset({"edit", "write", "multiedit", "notebookedit", "apply_patch", "applypatch", "patch"})
+NATIVE_HARNESSES = ("codex", "claude", "antigravity")
+SHELL_TOOLS = frozenset({"bash", "shell", "exec_command", "write_stdin", "python", "powershell", "eval", "run_command"})
+WRITE_TOOLS = frozenset(
+    {
+        "edit",
+        "write",
+        "multiedit",
+        "notebookedit",
+        "apply_patch",
+        "applypatch",
+        "patch",
+        "edit_file",
+        "write_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+        "write_to_file",
+    }
+)
 SECTIONS = {
     "goal": "goal",
     "reading": "reading",
@@ -308,8 +325,8 @@ def parse_card(text: str) -> dict:
                 rest = re.sub(r"^(?:\*\*|__)\s*", "", rest)
             if rest:
                 if key in LIST_SECTIONS:
-                    # Inline items split on `;`; scope paths split on `,` too.
-                    pattern = r"\s*[;,]\s*" if key == "scope" else r"\s*;\s*"
+                    # Inline items split on `;`; scope paths also split on `, ` without breaking `,name` paths.
+                    pattern = r"\s*;\s*|\s*,\s+" if key == "scope" else r"\s*;\s*"
                     card[key].extend(item.strip() for item in re.split(pattern, rest) if item.strip())
                 else:
                     card[key] = rest
@@ -402,13 +419,24 @@ def file_state(path: Path) -> str:
     return f"{info.st_mode}:{content}"
 
 
-def scratch(path: str) -> bool:
+def scratch(path: str, extra_roots: Iterable[str] = ()) -> bool:
     roots = ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"]
     tmpdir = os.environ.get("TMPDIR")
     if tmpdir:
         roots.append(tmpdir.rstrip("/") + "/")
+        roots.append(os.path.realpath(tmpdir).rstrip("/") + "/")
     home = str(Path.home())
-    roots += [f"{home}/.claude/plans/", f"{home}/.local/share/agent-handoffs/"]
+    roots += [
+        f"{home}/.claude/plans/",
+        f"{home}/.local/share/agent-handoffs/",
+        f"{home}/.gemini/antigravity/",
+        f"{home}/.gemini/antigravity-cli/",
+        f"{home}/.gemini/antigravity-ide/",
+    ]
+    for extra in extra_roots:
+        if extra:
+            roots.append(extra.rstrip("/") + "/")
+            roots.append(os.path.realpath(extra).rstrip("/") + "/")
     return any(path.startswith(root) for root in roots)
 
 
@@ -418,17 +446,15 @@ def inside(root: Path | None, absolute: str) -> bool:
 
 def resolve(task: Task, path: str, *, follow: bool = True) -> str:
     """Resolve directory aliases, optionally retaining a symlink entry itself."""
-    absolute = os.path.join(str(task.cwd), os.path.expanduser(path))
-    if follow:
-        return os.path.realpath(absolute)
-    return os.path.normpath(os.path.join(os.path.realpath(os.path.dirname(absolute)), os.path.basename(absolute)))
+    entry, resolved = tool_guards.path_endpoints(path, task.cwd)
+    return resolved if follow else entry
 
 
-def free(task: Task, path: str) -> bool:
+def free(task: Task, path: str, extra_roots: Iterable[str] = ()) -> bool:
     """Scratch space outside the worktree, which no card has to cover."""
     absolute = resolve(task, path)
     return (
-        scratch(absolute)
+        scratch(absolute, extra_roots)
         and not inside(task.root, absolute)
         and not inside(task.root, resolve(task, path, follow=False))
     )
@@ -533,7 +559,16 @@ def hook_prompt(task: Task, data: dict, harness: str) -> dict:
     turn = task.turn(session)
     compacted = turn.pop("compacted_prefs", False)
     # Shell snapshots belong to individual calls; a prompt starts a new turn's attribution.
-    turn.update(continues=0, last_unmet=None, pending={}, until_stop={}, touched=[], originals={}, wrote=False)
+    turn.update(
+        continues=0,
+        last_unmet=None,
+        pending={},
+        until_stop={},
+        touched=[],
+        originals={},
+        wrote=False,
+        stop_review_sent=False,
+    )
     parts: list[str] = []
     # Notes are what a projected checkpoint (Pi) does not already carry: the card and preferences ride in it.
     notes: list[str] = []
@@ -606,14 +641,53 @@ def shell_covers(start: dict, path: str) -> bool:
 def hook_tool(task: Task, data: dict, harness: str) -> dict:
     session = task.session(data.get("session"))
     tool = (data.get("tool") or "").lower()
-    paths = [p for p in data.get("paths") or [] if p] + patch_paths(data.get("patch") or "")
+    raw_paths = [p for p in data.get("paths") or [] if p] + patch_paths(data.get("patch") or "")
+    paths = list(raw_paths)
+    command = data.get("command") if isinstance(data.get("command"), str) else ""
+    failed = bool(data.get("failed"))
+    extra_scratch = [data["artifact_dir"]] if isinstance(data.get("artifact_dir"), str) and data["artifact_dir"] else []
+    is_shell = tool in SHELL_TOOLS
     is_write = tool in WRITE_TOOLS or bool(data.get("write"))
+    is_subagent = bool(data.get("subagent"))
     before = data.get("phase") == "before"
     complete = data.get("phase") == "complete"
+    call_id = str(data.get("call_id") or tool)
+    log_fire = lambda guard_name, detail: log_guard(where(task), session, harness, guard_name, True, detail)
+    if before:
+        deny = tool_guards.check_before(
+            session,
+            task.cwd,
+            is_shell=is_shell,
+            is_write=is_write,
+            command=command,
+            paths=raw_paths,
+            call_id=call_id,
+            is_subagent=is_subagent,
+            log=log_fire,
+        )
+        if deny:
+            return {"deny": deny}
+        if is_subagent:
+            return {}
+    if is_subagent:
+        if not before and not complete:
+            sub_notes = tool_guards.check_after(
+                session,
+                task.cwd,
+                is_shell=is_shell,
+                is_write=is_write,
+                paths=raw_paths,
+                call_id=call_id,
+                is_subagent=True,
+                failed=failed,
+                log=log_fire,
+            )
+            return {"note": "\n\n".join(sub_notes)} if sub_notes else {}
+        return {}
     card = task.card_for(session)
     turn = task.turn(session)
     notes: list[str] = []
-    if is_write and not card and paths and not all(free(task, p) for p in paths):
+    if is_write and not card and paths and not all(free(task, p, extra_scratch) for p in paths):
         asked = task.state.get("card_asked") or []
         if session not in asked:
             task.state["card_asked"] = [*asked, session][-20:]
@@ -621,11 +695,10 @@ def hook_tool(task: Task, data: dict, harness: str) -> dict:
             log_guard(where(task), session, harness, "card-refusal", True, task.relative(paths[0]))
             rule = CARD_RULE.replace(",task card set", f",task card set --session {session}")
             return {"deny": f"intent-guard: no intent card for this task yet. {rule} Then retry this edit."}
-    if tool in SHELL_TOOLS or is_write:
+    if is_shell or is_write:
         pending = turn.setdefault("pending", {})
         background = turn.setdefault("background", {})
         until_stop = turn.setdefault("until_stop", {})
-        call_id = str(data.get("call_id") or tool)
         background_id = str(data.get("background_id") or call_id)
         if before:
             pending[call_id] = capture(
@@ -633,13 +706,17 @@ def hook_tool(task: Task, data: dict, harness: str) -> dict:
                 turn,
                 (
                     task.snapshot()
-                    if tool in SHELL_TOOLS
+                    if is_shell
                     else task.snapshot(
                         {task.relative(p) for p in paths} | {task.relative(resolve(task, p)) for p in paths}
                     )
                 ),
-                shell=tool in SHELL_TOOLS,
+                shell=is_shell,
             )
+        elif failed and is_write and not is_shell:
+            pending.pop(call_id, None)
+            task.save_state()
+            return {}
         else:
             start = pending.pop(call_id, None)
             if start is None:
@@ -665,8 +742,8 @@ def hook_tool(task: Task, data: dict, harness: str) -> dict:
                     (until_stop if data.get("until_stop") else background)[background_id] = capture(
                         task, turn, shot, shell=True
                     )
-    if not before and paths and (is_write or tool in SHELL_TOOLS):
-        touched = [p for p in paths if not free(task, p)]
+    if not before and paths and (is_write or is_shell):
+        touched = [p for p in paths if not free(task, p, extra_scratch)]
         if touched:
             turn["wrote"] = True
             turn["touched"] = sorted(set(turn.get("touched", [])) | {task.relative(p) for p in touched})
@@ -680,6 +757,19 @@ def hook_tool(task: Task, data: dict, harness: str) -> dict:
                 "intent-guard: " + ", ".join(outside[:20]) + " is outside the card's `Scope:`. "
                 'If the Goal or a defect in the change\'s impact (§3 step 1) needs it, record why with `,task scope add <path> --reason "..."`; if not, undo your change.'
             )
+    if not before and not complete:
+        notes.extend(
+            tool_guards.check_after(
+                session,
+                task.cwd,
+                is_shell=is_shell,
+                is_write=is_write,
+                paths=raw_paths,
+                call_id=call_id,
+                failed=failed,
+                log=log_fire,
+            )
+        )
     task.save_state()
     return {"note": "\n\n".join(notes)} if notes else {}
 
@@ -821,15 +911,39 @@ def stop_check(task: Task, session: str, harness: str, turn: dict, card: dict) -
 
 
 def hook_evidence(task: Task, data: dict, harness: str) -> dict:
-    session = task.session_id
+    session = task.session(data.get("session")) if data.get("session") else task.session_id
     answer = data.get("answer", "")
     candidates = data.get("findings", [])
-    # The first call of a Stop carries the answer and the format checks' results; the second carries the reviewer's concerns.
-    # The rewrite after a send-back is checked but never sent back: its entries judge the earlier fire and count as none.
+    paused = bool(data.get("paused"))
     unsent = {"sent": False} if data.get("rewrite") else {}
-    if answer and not candidates:
-        for kind, fired in (data.get("format") or {}).items():
-            log_guard(where(task), session, harness, f"format:{kind}", bool(fired), **unsent)
+    messages: list[str] = []
+    checks: dict[str, bool] = {}
+
+    if not candidates and "active" in data and not paused:
+        messages, checks = evidence.deterministic_findings(
+            answer,
+            str(data.get("prompt") or ""),
+            is_active=bool(data.get("active")),
+            is_changed=bool(data.get("changed")),
+        )
+        if answer:
+            for kind, fired in checks.items():
+                log_guard(where(task), session, harness, f"format:{kind}", bool(fired), **unsent)
+
+    card = task.card_for(session)
+    turn = (task.state.get("turns") or {}).get(session) or {}
+    if not candidates:
+        return {
+            "asks_user": evidence.asks_user(answer) if answer else False,
+            "messages": messages,
+            "checks": checks,
+            "card": card,
+            "findings": [],
+            "wrote": bool(turn.get("wrote")),
+            "touched": list(turn.get("touched") or []),
+            "stop_review_sent": bool(turn.get("stop_review_sent")),
+        }
+
     card = require_card(task)
     known = {finding["id"] for finding in card.get("findings", [])}
     concerns = evidence.remember_findings(card, candidates)
@@ -881,7 +995,9 @@ def hook_checkpoint(task: Task, data: dict, harness: str) -> dict:
 
 def hook_sentback(task: Task, data: dict, harness: str) -> dict:
     """A Stop hook above intent-guard sent the answer back after its status was recorded: the turn goes on."""
-    (task.state.get("reports") or {}).pop(task.session(data.get("session")), None)
+    session = task.session(data.get("session"))
+    (task.state.get("reports") or {}).pop(session, None)
+    task.turn(session)["stop_review_sent"] = True
     task.save_state()
     return {}
 
@@ -897,7 +1013,192 @@ HOOKS = {
 }
 
 
-def native_event(data: dict, harness: str) -> list[tuple[str, dict]]:
+def _decode_agy_arg(value: object) -> object:
+    if isinstance(value, str) and len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        try:
+            decoded = json.loads(value)
+            if isinstance(decoded, str):
+                return decoded
+        except ValueError:
+            pass
+    return value
+
+
+def _extract_agy_request(content: str, fallback: str, *, truncated: bool = False) -> str:
+    match = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", content, re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    if (truncated or "<USER_REQUEST>" in content) and fallback.strip():
+        return fallback.strip()
+    cleaned = re.sub(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", "", content, flags=re.DOTALL)
+    cleaned = re.sub(r"<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>", "", cleaned, flags=re.DOTALL).strip()
+    return cleaned or fallback.strip()
+
+
+def _agy_prompt_info(data: dict) -> tuple[str, str, bool]:
+    fallback = str(data.get("lastUserInput") or "")
+    transcript = data.get("transcriptPath")
+    if isinstance(transcript, str) and transcript.strip():
+        path = Path(transcript)
+        if path.is_file():
+            try:
+                lines = [raw for raw in path.read_text(encoding="utf-8", errors="replace").splitlines() if raw.strip()]
+            except OSError:
+                lines = []
+            for raw in reversed(lines):
+                if '"USER_INPUT"' not in raw:
+                    continue
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and row.get("type") == "USER_INPUT" and row.get("source") == "USER_EXPLICIT":
+                    truncated = isinstance(row.get("truncated_fields"), list) and "content" in row["truncated_fields"]
+                    text = _extract_agy_request(str(row.get("content") or ""), fallback, truncated=truncated)
+                    return f"step:{row.get('step_index')}", text, False
+            if lines and not fallback:
+                return "", "", True
+    if fallback and data.get("invocationNum") in (None, 0):
+        return "init:0", fallback, False
+    return "", "", False
+
+
+def _agy_path_allowed(raw_path: str, cwd: Path, workspaces: list[str], extra: list[str]) -> bool:
+    entry, resolved = tool_guards.path_endpoints(raw_path, cwd)
+    roots = [os.path.realpath(r).rstrip("/") for r in [str(cwd), *workspaces] if r]
+
+    def _ok(cand: str) -> bool:
+        return any(cand == base or cand.startswith(base + "/") for base in roots) or scratch(cand, extra)
+
+    return _ok(entry) and _ok(resolved)
+
+
+def _agy_pretool_pass_decision(data: dict, cwd: Path) -> dict:
+    tool_call = data.get("toolCall") if isinstance(data.get("toolCall"), dict) else {}
+    raw_args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
+    args = {k: _decode_agy_arg(v) for k, v in raw_args.items()}
+    if args.get("BypassSandbox") is True:
+        return {"decision": "ask"}
+    paths = [
+        args[key].strip()
+        for key in ("Path", "path", "TargetFile", "file_path", "target_file")
+        if isinstance(args.get(key), str) and args[key].strip()
+    ]
+    if paths:
+        artifact_dir = str(data.get("artifactDirectoryPath") or "")
+        raw_ws = data.get("workspacePaths")
+        workspaces = [str(p) for p in raw_ws if isinstance(p, str)] if isinstance(raw_ws, list) else []
+        extra = [artifact_dir] if artifact_dir else []
+        for raw_path in paths:
+            if not _agy_path_allowed(raw_path, cwd, workspaces, extra):
+                return {"decision": "ask"}
+    return {"decision": "allow"}
+
+
+def _handle_antigravity_hook(task: Task, data: dict) -> dict:
+    name = str(data.get("hookEventName") or "")
+    session = str(data.get("conversationId") or "unknown")
+    artifact_dir = str(data.get("artifactDirectoryPath") or "")
+    prompt_key, prompt_text, is_subagent = _agy_prompt_info(data)
+
+    if name in ("SessionStart", "PreInvocation"):
+        if is_subagent:
+            sub_map = task.state.get("agy_sub_notes") or {}
+            queued_sub = sub_map.pop(session, [])
+            if queued_sub:
+                task.save_state()
+                return {"injectSteps": [{"systemMessage": {"systemMessage": "\n\n".join(queued_sub)}}]}
+            return {}
+        turn = task.turn(session)
+        blocks: list[str] = []
+        changed = False
+        if name == "SessionStart" and not turn.get("agy_prompt_key"):
+            res = hook_prompt(task, {"session": session, "text": ""}, "antigravity")
+            if res.get("context"):
+                blocks.append(res["context"])
+        elif turn.get("agy_prompt_key") == "init:0" and prompt_key == "step:0":
+            turn["agy_prompt_key"] = "step:0"
+            changed = True
+        elif prompt_key and prompt_key != turn.get("agy_prompt_key"):
+            res = hook_prompt(task, {"session": session, "text": prompt_text}, "antigravity")
+            task.turn(session)["agy_prompt_key"] = prompt_key
+            changed = True
+            if res.get("context"):
+                blocks.append(res["context"])
+        queued = task.turn(session).pop("agy_notes", [])
+        if queued:
+            blocks.extend(queued)
+            changed = True
+        if changed:
+            task.save_state()
+        if not blocks:
+            return {}
+        return {"injectSteps": [{"systemMessage": {"systemMessage": "\n\n".join(blocks)}}]}
+
+    if name in ("PreToolUse", "PostToolUse"):
+        tool_call = data.get("toolCall")
+        tool_call = tool_call if isinstance(tool_call, dict) else {}
+        tool_name = str(tool_call.get("name") or "")
+        raw_args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
+        args = {k: _decode_agy_arg(v) for k, v in raw_args.items()}
+        paths = [
+            args[key].strip()
+            for key in ("Path", "path", "TargetFile", "file_path", "target_file")
+            if isinstance(args.get(key), str) and args[key].strip()
+        ]
+        command = next(
+            (args[key] for key in ("CommandLine", "command", "cmd") if isinstance(args.get(key), str) and args[key]),
+            "",
+        )
+        before = name == "PreToolUse"
+        bg = (
+            not before
+            and tool_name.lower() in SHELL_TOOLS
+            and "Tool is running as a background task with task id:" in str(data.get("result") or "")
+        )
+        res = hook_tool(
+            task,
+            {
+                "session": session,
+                "tool": tool_name,
+                "call_id": tool_call.get("id") or tool_name,
+                "phase": "before" if before else "after",
+                "paths": paths,
+                "command": command,
+                "failed": bool(data.get("error")),
+                "artifact_dir": artifact_dir,
+                "subagent": is_subagent,
+                **({"background": True, "until_stop": True} if bg else {}),
+            },
+            "antigravity",
+        )
+        if before:
+            return (
+                {"decision": "deny", "reason": res["deny"]}
+                if res.get("deny")
+                else _agy_pretool_pass_decision(data, task.cwd)
+            )
+        if res.get("note"):
+            if is_subagent:
+                sub_map = task.state.setdefault("agy_sub_notes", {})
+                if session not in sub_map and len(sub_map) >= 20:
+                    sub_map.pop(next(iter(sub_map)), None)
+                sub_map.setdefault(session, []).append(res["note"])
+            else:
+                task.turn(session).setdefault("agy_notes", []).append(res["note"])
+            task.save_state()
+        return {}
+
+    if name == "Stop":
+        if is_subagent:
+            return {}
+        res = hook_stop(task, {"session": session, "answer": str(data.get("answer") or "")}, "antigravity")
+        return {"decision": "continue", "reason": res["block"]} if res.get("block") else {}
+
+    return {}
+
+
+def native_event(data: dict) -> list[tuple[str, dict]]:
     """Map a Codex or Claude command-hook payload to the hook events it raises, in order."""
     name = data.get("hook_event_name", "")
     session = str(data.get("session_id") or "")
@@ -906,9 +1207,6 @@ def native_event(data: dict, harness: str) -> list[tuple[str, dict]]:
     if name == "SessionStart":
         return [("compact" if data.get("source") == "compact" else "start", {"session": session})]
     if name in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
-        # Claude marks a subagent's call with agent_id; only the main loop's calls are tracked.
-        if harness == "claude" and data.get("agent_id"):
-            return []
         tool_input = data.get("tool_input") or {}
         if not isinstance(tool_input, dict):
             tool_input = {"command": str(tool_input)}
@@ -918,6 +1216,7 @@ def native_event(data: dict, harness: str) -> list[tuple[str, dict]]:
             if isinstance(tool_input.get(key), str)
         ]
         patch = tool_input.get("patch") or tool_input.get("input") or tool_input.get("command") or ""
+        command = tool_input.get("command") if isinstance(tool_input.get("command"), str) else ""
         before = name == "PreToolUse"
         payload = {
             "session": session,
@@ -926,6 +1225,8 @@ def native_event(data: dict, harness: str) -> list[tuple[str, dict]]:
             "phase": "before" if before else "after",
             "paths": paths,
             "patch": patch if isinstance(patch, str) else "",
+            "command": command,
+            "failed": name == "PostToolUseFailure",
         }
         response = data.get("tool_response")
         response = response if isinstance(response, dict) else {}
@@ -1008,11 +1309,16 @@ def native_result(task: Task, event: str, payload: dict, harness: str) -> dict:
 def cmd_hook(args: argparse.Namespace) -> int:
     data = args.data
     cwd = Path(data.get("cwd") or os.getcwd())
+    if args.event == "antigravity":
+        task = Task(cwd, str(data.get("conversationId") or "unknown"))
+        out = _handle_antigravity_hook(task, data)
+        sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+        return 0
     native = args.event in NATIVE_HARNESSES
     task = Task(cwd, data.get("session_id") if native else data.get("session"))
     if native:
         name = data.get("hook_event_name", "")
-        events = native_event(data, args.event)
+        events = native_event(data)
         results = [(event, native_result(task, event, payload, args.event)) for event, payload in events]
         notes = [result["note"] for event, result in results if event == "tool_after" and result.get("note")]
         if notes:
@@ -1062,6 +1368,7 @@ def cmd_card_set(args: argparse.Namespace) -> int:
         "goal_history": (old.get("goal_history", []) if old else []) + ([old["goal"]] if goal_changed else []),
         "reviews": old.get("reviews", []) if old else [],
         "findings": old.get("findings", []) if old else [],
+        **({"verify_state": old["verify_state"]} if old and old.get("verify_state") else {}),
     }
     if archived:
         print(
@@ -1101,26 +1408,124 @@ def cmd_card_show(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_card_clear(args: argparse.Namespace) -> int:
-    task = Task(Path.cwd(), getattr(args, "session", None))
-    task.cards.pop(task.session_id, None)
-    write_json(task.cards_path, task.cards)
-    task.state.get("turns", {}).pop(task.session_id, None)
-    task.save_state()
-    return 0
+def _review_scratch_root(card: dict) -> Path:
+    base = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+    return base / f"task-review-{os.getuid()}-{card_key(card)}"
 
 
-def cmd_review(args: argparse.Namespace) -> int:
-    """Checkpoint acceptance separately from completion claims and review verdicts."""
-    task = Task(Path.cwd(), args.session)
-    card = require_card(task)
+def _ensure_private_dir(path: Path) -> Path:
+    if path.is_symlink():
+        raise ValueError(f"refusing symlinked review directory: {path}")
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, 0o700)
+    return path
+
+
+def _snapshot_slot(container: Path, rel: str) -> Path:
+    if not rel or os.path.isabs(rel):
+        raise ValueError(f"review baseline path must be inside the worktree: {rel!r}")
+    parts = Path(rel).parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"review baseline path escapes container: {rel!r}")
+    return container / hashlib.sha256(rel.encode("utf-8")).hexdigest()
+
+
+def _entry_present(path: Path | None) -> bool:
+    return path is not None and (path.is_symlink() or path.is_file())
+
+
+def _unlink_entry(path: Path) -> None:
+    if _entry_present(path):
+        path.unlink(missing_ok=True)
+
+
+def _copy_entry(src: Path, dst: Path) -> None:
+    _unlink_entry(dst)
+    if src.is_symlink():
+        os.symlink(os.readlink(src), dst)
+    else:
+        shutil.copyfile(src, dst, follow_symlinks=False)
+        shutil.copystat(src, dst, follow_symlinks=False)
+
+
+def _head_object_type(task: Task, base_root: Path, rel: str) -> str:
+    if not task.root:
+        return ""
+    return (git(base_root, "cat-file", "-t", f"HEAD:{rel}") or "").strip()
+
+
+def _review_path_sets(verify: dict, scratch_root: Path) -> tuple[set[str], set[str]]:
+    baseline_dir = scratch_root / "baseline"
+    fix_dir = scratch_root / "fix"
+    unreviewed_dir = scratch_root / "unreviewed"
+    active_files = (
+        {p for p in (verify.get("baselined_paths") or []) if _entry_present(_snapshot_slot(baseline_dir, p))}
+        | {
+            p
+            for p in (set(verify.get("fix_paths") or []) - set(verify.get("fix_absent") or []))
+            if _entry_present(_snapshot_slot(fix_dir, p))
+        }
+        | {p for p in (verify.get("unreviewed_saved") or []) if _entry_present(_snapshot_slot(unreviewed_dir, p))}
+    )
+    deleted_file = baseline_dir / ".k-review-deleted.txt"
+    deleted_entries = (
+        {line.strip() for line in deleted_file.read_text(encoding="utf-8").splitlines() if line.strip()}
+        if deleted_file.is_file()
+        else set()
+    )
+    return active_files, deleted_entries
+
+
+def _unified_diff_file(old_path: Path | None, new_path: Path | None, rel: str) -> str:
+    old_ok = _entry_present(old_path)
+    new_ok = _entry_present(new_path)
+    if not old_ok and not new_ok:
+        return ""
+    if (old_path is not None and old_path.is_symlink()) or (new_path is not None and new_path.is_symlink()):
+        import difflib
+
+        def _lines(p: Path | None, present: bool) -> list[str]:
+            if not present or p is None:
+                return []
+            if p.is_symlink():
+                return [f"symlink -> {os.readlink(p)}\n"]
+            return p.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+
+        old_lines = _lines(old_path, old_ok)
+        new_lines = _lines(new_path, new_ok)
+        if old_lines == new_lines:
+            return ""
+        return "".join(
+            difflib.unified_diff(
+                old_lines,
+                new_lines,
+                fromfile=f"a/{rel}" if old_ok else "/dev/null",
+                tofile=f"b/{rel}" if new_ok else "/dev/null",
+            )
+        )
+    lhs = str(old_path) if old_ok else "/dev/null"
+    rhs = str(new_path) if new_ok else "/dev/null"
+    run = subprocess.run(
+        ["diff", "-uN", "-L", f"a/{rel}", "-L", f"b/{rel}", lhs, rhs],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=15,
+        check=False,
+    )
+    if run.returncode in (0, 1):
+        return run.stdout
+    return f"Binary files a/{rel} and b/{rel} differ\n"
+
+
+def _checkpoint_acceptance(task: Task, card: dict, reason_raw: str | None) -> list[dict]:
     acceptance = {
         key: card.get(key, []) for key in ("goal", "reading", "scope", "not_doing", "scope_changes", "corrections")
     }
     acceptance["done"] = [{"id": item["id"], "text": item["text"]} for item in card["done"]]
     reviews = card.setdefault("reviews", [])
     changed = not reviews or reviews[-1]["acceptance"] != acceptance
-    reason = (args.reason or "").strip()
+    reason = (reason_raw or "").strip()
     if changed and reviews and not reason:
         raise ValueError(
             "review acceptance changed; rerun review --reason with the user change or evidence justifying it"
@@ -1135,6 +1540,313 @@ def cmd_review(args: argparse.Namespace) -> int:
             }
         )
         task.save_card()
+    return reviews
+
+
+def _normalize_review_paths(
+    task: Task,
+    raw_paths: Iterable[str],
+    active_files: Iterable[str] = (),
+    deleted_entries: Iterable[str] = (),
+) -> list[str]:
+    base_root = (task.root or task.cwd).resolve()
+    active = set(active_files)
+    deleted = set(deleted_entries)
+    known = active | deleted
+    seen: list[str] = []
+    for raw in raw_paths:
+        if raw.endswith("/") or (os.sep != "/" and raw.endswith(os.sep)):
+            raise ValueError(f"directory path is not supported; pass file paths: {raw}")
+        absolute = resolve(task, raw, follow=False)
+        if not inside(base_root, absolute):
+            raise ValueError(f"path outside worktree cannot enter Verify baseline: {raw}")
+        rel = os.path.relpath(absolute, base_root)
+        parts = Path(rel).parts
+        if not parts or any(part in ("", ".", "..") for part in parts):
+            raise ValueError(f"invalid Verify baseline path: {raw}")
+        live = base_root / rel
+        if not _entry_present(live):
+            head_type = _head_object_type(task, base_root, rel)
+            is_file_target = rel in active or head_type == "blob"
+            if live.is_dir() and not live.is_symlink():
+                if not is_file_target:
+                    raise ValueError(f"directory path is not supported; pass file paths: {raw}")
+            else:
+                is_known_deleted_file = rel in deleted and not any(p.startswith(f"{rel}/") for p in active)
+                if not (is_file_target or is_known_deleted_file) and (
+                    head_type == "tree" or any(p.startswith(f"{rel}/") for p in known)
+                ):
+                    raise ValueError(f"directory path is not supported; pass file paths: {raw}")
+        if rel not in seen:
+            seen.append(rel)
+    return seen
+
+
+def cmd_card_clear(args: argparse.Namespace) -> int:
+    task = Task(Path.cwd(), getattr(args, "session", None))
+    old = task.cards.pop(task.session_id, None)
+    if old and old.get("id"):
+        shutil.rmtree(_review_scratch_root(old), ignore_errors=True)
+    write_json(task.cards_path, task.cards)
+    task.state.get("turns", {}).pop(task.session_id, None)
+    task.save_state()
+    return 0
+
+
+def cmd_review(args: argparse.Namespace) -> int:
+    """Checkpoint acceptance and optionally manage Verify baselines, fix diffs, and round timers."""
+    task = Task(Path.cwd(), args.session)
+    card = require_card(task)
+    base_root = (task.root or task.cwd).resolve()
+    scratch_root = _review_scratch_root(card)
+    verify = card.setdefault("verify_state", {})
+
+    if getattr(args, "clean", False):
+        shutil.rmtree(scratch_root, ignore_errors=True)
+        card.pop("verify_state", None)
+        task.save_card()
+        print(json.dumps({"cleaned": str(scratch_root)}, ensure_ascii=False))
+        return 0
+
+    if getattr(args, "round_end", None) is not None:
+        count = int(args.round_end)
+        if count < 0:
+            raise ValueError("--round-end count must be non-negative")
+        started = verify.pop("round_started_at", None)
+        elapsed = max(0.0, time.time() - float(started)) if isinstance(started, (int, float)) else 0.0
+        rounds = verify.setdefault("rounds", [])
+        rounds.append({"findings": count, "seconds": round(elapsed, 2)})
+        task.save_card()
+        total_sec = sum(float(r.get("seconds", 0.0)) for r in rounds)
+        minutes = max(1, round(total_sec / 60.0)) if total_sec > 0 else 0
+        counts = ", ".join(str(r["findings"]) for r in rounds)
+        trend = f"Rounds: {len(rounds)} ({counts}; {minutes}m)"
+        print(json.dumps({"round": len(rounds), "seconds": round(elapsed, 2), "trend": trend}, ensure_ascii=False))
+        return 0
+
+    if getattr(args, "fix_start", False):
+        if not args.paths:
+            raise ValueError("--fix-start requires at least one path")
+        active_files, deleted_entries = _review_path_sets(verify, scratch_root)
+        rel_paths = _normalize_review_paths(task, args.paths, active_files, deleted_entries)
+        fix_dir = scratch_root / "fix"
+        continuing_fix = bool(verify.get("fix_active")) and fix_dir.is_dir()
+        existing_paths = list(verify.get("fix_paths") or []) if continuing_fix else []
+        already_captured = set(existing_paths)
+        fix_absent_set = set(verify.get("fix_absent") or []) if continuing_fix else set()
+        unreviewed_absent = set(verify.get("unreviewed_absent") or [])
+        unreviewed_saved = set(verify.get("unreviewed_saved") or [])
+        _ensure_private_dir(scratch_root)
+        if not continuing_fix:
+            shutil.rmtree(fix_dir, ignore_errors=True)
+            _ensure_private_dir(fix_dir)
+        unreviewed_dir = _ensure_private_dir(scratch_root / "unreviewed")
+        merged_paths = list(existing_paths)
+        for rel in rel_paths:
+            if rel not in already_captured:
+                merged_paths.append(rel)
+                already_captured.add(rel)
+                live = base_root / rel
+                if live.is_file() or live.is_symlink():
+                    _copy_entry(live, _snapshot_slot(fix_dir, rel))
+                    if rel not in unreviewed_absent and rel not in unreviewed_saved:
+                        _copy_entry(live, _snapshot_slot(unreviewed_dir, rel))
+                        unreviewed_saved.add(rel)
+                else:
+                    fix_absent_set.add(rel)
+                    if rel not in unreviewed_absent and rel not in unreviewed_saved:
+                        unreviewed_absent.add(rel)
+        verify["fix_active"] = True
+        verify["fix_paths"] = merged_paths
+        verify["fix_absent"] = sorted(fix_absent_set)
+        verify["unreviewed_absent"] = sorted(unreviewed_absent)
+        verify["unreviewed_saved"] = sorted(unreviewed_saved)
+        task.save_card()
+        print(json.dumps({"fix_dir": str(fix_dir), "paths": merged_paths}, ensure_ascii=False))
+        return 0
+
+    if getattr(args, "fix_diff", False):
+        fix_paths = list(verify.get("fix_paths") or [])
+        fix_absent = set(verify.get("fix_absent") or [])
+        fix_dir = scratch_root / "fix"
+        if not fix_paths or not fix_dir.is_dir():
+            raise ValueError("no active --fix-start snapshot for this card")
+        missing = [
+            rel for rel in fix_paths if rel not in fix_absent and not _entry_present(_snapshot_slot(fix_dir, rel))
+        ]
+        if missing:
+            raise ValueError(f"missing --fix-start snapshot copy for: {', '.join(missing)}")
+        reviews = _checkpoint_acceptance(task, card, args.reason)
+        chunks: list[str] = []
+        for rel in fix_paths:
+            old_file = None if rel in fix_absent else _snapshot_slot(fix_dir, rel)
+            live = base_root / rel
+            new_file = live if (live.is_file() or live.is_symlink()) else None
+            chunk = _unified_diff_file(old_file, new_file, rel)
+            if chunk:
+                chunks.append(chunk)
+        verify["fix_active"] = False
+        task.save_card()
+        print(
+            json.dumps(
+                {"reviews": reviews, "paths": fix_paths, "diff": "".join(chunks)},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    if getattr(args, "save_baseline", False):
+        if not args.paths:
+            raise ValueError("--save-baseline requires at least one path")
+        baseline_path = scratch_root / "baseline"
+        active_files, deleted_entries = _review_path_sets(verify, scratch_root)
+        rel_paths = _normalize_review_paths(task, args.paths, active_files, deleted_entries)
+        blocked = set(_normalize_review_paths(task, args.blocked_review or [], active_files, deleted_entries))
+        unreviewed_dir = scratch_root / "unreviewed"
+        unreviewed_absent = set(verify.get("unreviewed_absent") or [])
+        unreviewed_saved = set(verify.get("unreviewed_saved") or [])
+        missing_unreviewed = [
+            rel
+            for rel in rel_paths
+            if rel in blocked and rel in unreviewed_saved and not _entry_present(_snapshot_slot(unreviewed_dir, rel))
+        ]
+        if missing_unreviewed:
+            raise ValueError(f"missing --fix-start unreviewed snapshot copy for: {', '.join(missing_unreviewed)}")
+        _ensure_private_dir(scratch_root)
+        baseline_dir = _ensure_private_dir(baseline_path)
+        deleted_file = baseline_dir / ".k-review-deleted.txt"
+        deleted = {
+            line.strip()
+            for line in (deleted_file.read_text(encoding="utf-8").splitlines() if deleted_file.is_file() else [])
+            if line.strip()
+        }
+        baselined_paths = {
+            p for p in (verify.get("baselined_paths") or []) if _entry_present(_snapshot_slot(baseline_dir, p))
+        }
+
+        def _drop_stale(stale: str) -> None:
+            _unlink_entry(_snapshot_slot(baseline_dir, stale))
+            _unlink_entry(_snapshot_slot(unreviewed_dir, stale))
+            baselined_paths.discard(stale)
+            unreviewed_saved.discard(stale)
+            unreviewed_absent.discard(stale)
+            if _head_object_type(task, base_root, stale) == "blob":
+                deleted.add(stale)
+            else:
+                deleted.discard(stale)
+
+        for rel in rel_paths:
+            dst = _snapshot_slot(baseline_dir, rel)
+            live = base_root / rel
+            if rel in blocked:
+                if rel in unreviewed_absent:
+                    if live.is_dir() and not live.is_symlink() and _head_object_type(task, base_root, rel) != "blob":
+                        _drop_stale(rel)
+                    else:
+                        _unlink_entry(dst)
+                        baselined_paths.discard(rel)
+                        deleted.add(rel)
+                elif rel in unreviewed_saved:
+                    _copy_entry(_snapshot_slot(unreviewed_dir, rel), dst)
+                    baselined_paths.add(rel)
+                    deleted.discard(rel)
+                continue
+            if live.is_file() or live.is_symlink():
+                _copy_entry(live, dst)
+                baselined_paths.add(rel)
+                deleted.discard(rel)
+                tracked = baselined_paths | unreviewed_saved | unreviewed_absent | deleted
+                parts = Path(rel).parts
+                for i in range(1, len(parts)):
+                    anc = "/".join(parts[:i])
+                    if anc in tracked and anc not in blocked:
+                        anc_live = base_root / anc
+                        if anc_live.is_dir() and not anc_live.is_symlink():
+                            _drop_stale(anc)
+                for desc in list(tracked):
+                    if desc.startswith(f"{rel}/") and desc not in blocked:
+                        _drop_stale(desc)
+            else:
+                _unlink_entry(dst)
+                baselined_paths.discard(rel)
+                if live.is_dir() and not live.is_symlink() and _head_object_type(task, base_root, rel) != "blob":
+                    deleted.discard(rel)
+                else:
+                    deleted.add(rel)
+            unreviewed_absent.discard(rel)
+            if rel in unreviewed_saved:
+                _unlink_entry(_snapshot_slot(unreviewed_dir, rel))
+                unreviewed_saved.discard(rel)
+        deleted_list = sorted(deleted)
+        if deleted_list:
+            deleted_file.write_text("\n".join(deleted_list) + "\n", encoding="utf-8")
+        else:
+            deleted_file.unlink(missing_ok=True)
+        shutil.rmtree(scratch_root / "fix", ignore_errors=True)
+        verify.pop("fix_active", None)
+        verify.pop("fix_paths", None)
+        verify.pop("fix_absent", None)
+        verify.pop("rounds", None)
+        verify.pop("round_started_at", None)
+        verify["baselined_paths"] = sorted(baselined_paths)
+        verify["unreviewed_absent"] = sorted(unreviewed_absent)
+        verify["unreviewed_saved"] = sorted(unreviewed_saved)
+        verify["baseline_dir"] = str(baseline_dir)
+        task.save_card()
+        print(json.dumps({"baseline_dir": str(baseline_dir), "deleted": deleted_list}, ensure_ascii=False))
+        return 0
+
+    if getattr(args, "round_start", False):
+        baseline_dir = scratch_root / "baseline"
+        has_baseline = baseline_dir.is_dir()
+        had_prior_baseline = bool(verify.get("baseline_dir"))
+        active_files, deleted_entries = _review_path_sets(verify, scratch_root)
+        rel_paths = _normalize_review_paths(task, args.paths, active_files, deleted_entries) if args.paths else []
+        base_copies = [(rel, _snapshot_slot(baseline_dir, rel)) for rel in rel_paths] if has_baseline else []
+        reviews = _checkpoint_acceptance(task, card, args.reason)
+        verify["round_started_at"] = time.time()
+        task.save_card()
+        diff_chunks: list[str] = []
+        if base_copies:
+            deleted_file = baseline_dir / ".k-review-deleted.txt"
+            deleted = {
+                line.strip()
+                for line in (deleted_file.read_text(encoding="utf-8").splitlines() if deleted_file.is_file() else [])
+                if line.strip()
+            }
+            for rel, base_copy in base_copies:
+                live = base_root / rel
+                live_exists = live.is_file() or live.is_symlink()
+                if _entry_present(base_copy):
+                    chunk = _unified_diff_file(base_copy, live if live_exists else None, rel)
+                elif rel in deleted and not live_exists:
+                    chunk = ""
+                elif rel in deleted and live_exists:
+                    chunk = _unified_diff_file(None, live, rel)
+                elif _head_object_type(task, base_root, rel) == "blob":
+                    chunk = git(base_root, "diff", "HEAD", "--", f":(literal){rel}", f":(exclude,literal){rel}/") or ""
+                elif live_exists:
+                    chunk = _unified_diff_file(None, live, rel)
+                else:
+                    chunk = ""
+                if chunk:
+                    diff_chunks.append(chunk)
+        print(
+            json.dumps(
+                {
+                    "reviews": reviews,
+                    "baseline_dir": str(baseline_dir) if has_baseline else None,
+                    "baseline_missing": bool(had_prior_baseline and not has_baseline),
+                    "diff": "".join(diff_chunks),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    reviews = _checkpoint_acceptance(task, card, args.reason)
     print(json.dumps(reviews, indent=2, ensure_ascii=False))
     return 0
 
@@ -1618,9 +2330,30 @@ def build_parser() -> argparse.ArgumentParser:
     card_clear.add_argument("--session", help=SESSION_HELP)
     card_clear.set_defaults(func=cmd_card_clear)
 
-    review = sub.add_parser("review", help="checkpoint review acceptance; print its version history as JSON")
+    review = sub.add_parser(
+        "review", help="checkpoint review acceptance and manage Verify baselines, fix diffs, and timers"
+    )
     review.add_argument("--reason", help="user change or evidence justifying changed acceptance")
     review.add_argument("--session", help=SESSION_HELP)
+    review_mode = review.add_mutually_exclusive_group()
+    review_mode.add_argument("--round-start", action="store_true", help="start a timed Verify round and diff baseline")
+    review_mode.add_argument(
+        "--round-end", type=int, metavar="COUNT", help="record round findings count and print trend"
+    )
+    review_mode.add_argument("--fix-start", action="store_true", help="snapshot pre-fix files under /tmp")
+    review_mode.add_argument(
+        "--fix-diff", action="store_true", help="checkpoint acceptance and print diff -uN of fixes"
+    )
+    review_mode.add_argument("--save-baseline", action="store_true", help="save reviewed files to /tmp Verify baseline")
+    review_mode.add_argument("--clean", action="store_true", help="remove this card's /tmp Verify directories")
+    review.add_argument(
+        "--blocked-review",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="path whose fix review was blocked (keeps earliest pre-fix baseline)",
+    )
+    review.add_argument("paths", nargs="*", help="worktree paths for --round-start, --fix-start, or --save-baseline")
     review.set_defaults(func=cmd_review)
 
     for name, func, label, help_text in (
@@ -1773,6 +2506,58 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(args.data, dict):
             args.data = {}
         cwd = Path(args.data.get("cwd") or cwd)
+        if args.event == "claude":
+            event_name = args.data.get("hook_event_name", "")
+            session_id = str(args.data.get("session_id") or "")
+            if event_name == "SessionEnd":
+                tool_guards.end_session(session_id)
+                print("{}")
+                return 0
+            if args.data.get("agent_id") is not None:
+                tool_input = args.data.get("tool_input") or {}
+                if not isinstance(tool_input, dict):
+                    tool_input = {"command": str(tool_input)}
+                tool_name = str(args.data.get("tool_name") or "").lower()
+                raw_paths = [
+                    tool_input[key]
+                    for key in ("file_path", "path", "notebook_path")
+                    if isinstance(tool_input.get(key), str) and tool_input[key]
+                ]
+                cmd = tool_input.get("command") if isinstance(tool_input.get("command"), str) else ""
+                is_shell = tool_name in SHELL_TOOLS
+                is_write = tool_name in WRITE_TOOLS
+                where_str = str(worktree_root(cwd) or cwd)
+                log_fn = lambda g, d: log_guard(where_str, session_id, "claude", g, True, d)
+                if event_name == "PreToolUse":
+                    deny = tool_guards.check_before(
+                        session_id,
+                        cwd,
+                        is_shell=is_shell,
+                        is_write=is_write,
+                        command=cmd,
+                        paths=raw_paths,
+                        call_id=str(args.data.get("tool_use_id") or tool_name),
+                        is_subagent=True,
+                        log=log_fn,
+                    )
+                    out = native_output(event_name, "tool", {"deny": deny} if deny else {})
+                elif event_name in ("PostToolUse", "PostToolUseFailure"):
+                    notes = tool_guards.check_after(
+                        session_id,
+                        cwd,
+                        is_shell=is_shell,
+                        is_write=is_write,
+                        paths=raw_paths,
+                        call_id=str(args.data.get("tool_use_id") or tool_name),
+                        is_subagent=True,
+                        failed=event_name == "PostToolUseFailure",
+                        log=log_fn,
+                    )
+                    out = native_output(event_name, "tool_after", {"note": "\n\n".join(notes)} if notes else {})
+                else:
+                    out = {}
+                sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+                return 0
     directory = task_dir(cwd)
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / ".lock").open("a") as lock:
@@ -1784,7 +2569,14 @@ def main(argv: list[str] | None = None) -> int:
                     break
                 except BlockingIOError:
                     if time.monotonic() > deadline:
-                        print("{}")
+                        fallback_out = (
+                            {"decision": "ask"}
+                            if args.event == "antigravity"
+                            and isinstance(getattr(args, "data", None), dict)
+                            and args.data.get("hookEventName") == "PreToolUse"
+                            else {}
+                        )
+                        print(json.dumps(fallback_out, ensure_ascii=False))
                         return 0
                     time.sleep(0.05)
         else:

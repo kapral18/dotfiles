@@ -211,11 +211,17 @@ describe("pi adapter", () => {
     await fire("tool_call", { toolName: "bash", toolCallId: "shell-1", input: { command: "ls" } })
     expect(await fire("tool_call", { toolName: "edit", input: { path: "src/a.ts" } })).toEqual({ block: true, reason: "no intent card" })
     expect(calls[1].input).toMatchObject({ tool: "edit", paths: ["src/a.ts"], write: true, phase: "before" })
-    expect(calls[0].input).toMatchObject({ tool: "bash", phase: "before", call_id: "shell-1" })
+    expect(calls[0].input).toMatchObject({ tool: "bash", command: "ls", phase: "before", call_id: "shell-1" })
 
     const result = await fire("tool_result", { toolName: "bash", toolCallId: "shell-1", input: { command: "ls" }, content: [{ type: "text", text: "out" }] })
     expect(result).toEqual({ content: [{ type: "text", text: "out" }, { type: "text", text: "outside scope" }] })
-    expect(calls[2].input).toMatchObject({ tool: "bash", paths: [], write: false, phase: "after", call_id: "shell-1" })
+    expect(calls[2].input).toMatchObject({ tool: "bash", paths: [], write: false, phase: "after", call_id: "shell-1", failed: false })
+
+    const patch = "*** Begin Patch\n*** Update File: src/p.ts\n"
+    await fire("tool_call", { toolName: "apply_patch", toolCallId: "p-1", input: { patch } })
+    await fire("tool_result", { toolName: "apply_patch", toolCallId: "p-1", input: { patch }, content: [] })
+    expect(calls[3].input).toMatchObject({ tool: "apply_patch", patch, write: true, phase: "before" })
+    expect(calls[4].input).toMatchObject({ tool: "apply_patch", patch, write: true, phase: "after" })
   })
 
   it("guards an edit a codemode script makes", async () => {
@@ -273,12 +279,14 @@ describe("omp adapter", () => {
     expect(calls[4].input).toMatchObject({ paths: ["src/a.py"], patch, phase: "before" })
   })
 
-  it("leaves subagents and advisors alone", async () => {
-    const { calls, fire } = await load("omp", { prompt: { context: "card" }, tool: { deny: "no card" }, stop: { block: "open" } })
+  it("leaves subagents and advisors out of card lifecycle while forwarding subagent tool guards", async () => {
+    const { calls, fire } = await load("omp", { prompt: { context: "card" }, tool: { deny: "secret blocked" }, stop: { block: "open" } })
     expect(await fire("before_agent_start", { prompt: "task" }, "sub")).toBeUndefined()
-    expect(await fire("tool_call", { toolName: "edit", input: { path: "a" } }, "sub")).toBeUndefined()
+    expect(await fire("session.compacting", { sessionId: "c1" }, "sub")).toBeUndefined()
     expect(await fire("session_stop", { session_id: "c1" }, "sub")).toBeUndefined()
     expect(calls).toEqual([])
+    expect(await fire("tool_call", { toolName: "bash", toolCallId: "sub-1", input: { command: "pass show x" } }, "sub")).toEqual({ block: true, reason: "secret blocked" })
+    expect(calls[0].input).toMatchObject({ tool: "bash", command: "pass show x", subagent: true, phase: "before" })
   })
 
   it("adds the scope note as trusted context and the patch for apply_patch", async () => {

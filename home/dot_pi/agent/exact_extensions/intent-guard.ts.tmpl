@@ -1,7 +1,7 @@
 // Managed by chezmoi. Keeps the session on the user's goal through `,task` (~/AGENTS.md §3 step 0).
 import type { BoundaryResult, BoundaryState, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { Type } from "@earendil-works/pi-ai"
-import { createIntentGuard, isShellTool, lastAnswer, writePaths } from "{{ .chezmoi.homeDir }}/lib/shared/intent_guard.ts"
+import { createIntentGuard, isShellTool, lastAnswer, patchText, shellCommand, writePaths } from "{{ .chezmoi.homeDir }}/lib/shared/intent_guard.ts"
 import { checkpointWithReference, contextDrafts, projectCheckpoint, readContext, savedCheckpoint } from "{{ .chezmoi.homeDir }}/lib/shared/task_context.ts"
 
 export default function (pi: ExtensionAPI) {
@@ -46,16 +46,21 @@ export default function (pi: ExtensionAPI) {
 
   // The first file edit without a card is refused once; scope notes follow the result.
   pi.on("tool_call", async (event, ctx) => {
-    const paths = writePaths(event.toolName, event.input as Record<string, unknown>)
+    const input = event.input as Record<string, unknown>
+    const paths = writePaths(event.toolName, input)
     if (!paths && !isShellTool(event.toolName)) return
-    const { deny } = await task("tool", { tool: event.toolName, paths: paths ?? [], write: paths !== undefined, phase: "before", call_id: event.toolCallId }, ctx)
+    const patch = patchText(input)
+    const command = shellCommand(event.toolName, input)
+    const { deny } = await task("tool", { tool: event.toolName, paths: paths ?? [], ...(patch !== undefined ? { patch } : {}), ...(command !== undefined ? { command } : {}), write: paths !== undefined, phase: "before", call_id: event.toolCallId }, ctx)
     if (deny) return { block: true, reason: deny }
   })
 
   // Scope notes follow the result the model reads.
   pi.on("tool_result", async (event, ctx) => {
-    const paths = writePaths(event.toolName, event.input)
-    const { note } = await task("tool", { tool: event.toolName, paths: paths ?? [], write: paths !== undefined, phase: "after", call_id: event.toolCallId }, ctx)
+    const input = event.input as Record<string, unknown>
+    const paths = writePaths(event.toolName, input)
+    const patch = patchText(input)
+    const { note } = await task("tool", { tool: event.toolName, paths: paths ?? [], ...(patch !== undefined ? { patch } : {}), write: paths !== undefined, phase: "after", call_id: event.toolCallId, failed: event.isError === true }, ctx)
     if (note) return { content: [...event.content, { type: "text" as const, text: note }] }
   })
 

@@ -1,6 +1,6 @@
 import type { EngineInterface, ModelTextBlock, Register, SessionMessage, ToolUseSummary } from 'claude-code'
 
-import { asksToAsk, asksUser, changedSince, findings, IGNORED, LIST_WANTED, mark, PROPOSED, repoState, STEP } from './checks'
+import { changedSince, IGNORED, mark, PROPOSED, repoState, STEP } from './checks'
 
 // Per call: how much of a tool's input and result the reviewer reads. Edit and Write keep more, the code is there.
 const INPUT_CHARS = 600
@@ -188,8 +188,7 @@ export const register: Register = on => {
   // isSent knows its own send-back (intent-guard's reaches this hook as a block from below); stop_hook_active also marks an engine nudge
   // (brief mode, a reply gate, a /goal check-in) and a managed-settings hook's block, so it is not read.
   let isSent = false
-  let isAskWanted = false
-  let isListWanted = false
+  let typedPrompt = ''
   // A task notice, not a typed prompt, started the turn: the agent acts on a background task's result, with or without a tool call.
   let isWoken = false
   // The repo the turn started in: a later `cd` elsewhere does not move the check. undefined: no repo.
@@ -260,10 +259,7 @@ export const register: Register = on => {
     isPauseReviewed = false
     isSent = false
     // A notice carries a background task's output, not the user's words: a woken turn answers the last typed prompt, so it keeps that prompt's asks.
-    if (!isWoken) {
-      isAskWanted = asksToAsk(e.text)
-      isListWanted = LIST_WANTED.test(e.text)
-    }
+    if (!isWoken) typedPrompt = e.text
     return next(e)
   })
 
@@ -276,8 +272,12 @@ export const register: Register = on => {
     // A background shell task does not count: a server never ends, and the turn would never be checked.
     isPaused = (e.background_tasks ?? []).some(task => task.type === 'subagent' || task.type === 'workflow')
     if (!isPaused) lastAnswer = message
-    // A paused answer that asks the user gets the review now, since the user may answer it before the wake; the report's format checks wait for the next answer that is not paused.
-    if (isPaused && (isPauseReviewed || !asksUser(message))) return below
+    if (isPaused && isPauseReviewed) return below
+    let pausedLedger: Ledger | undefined
+    if (isPaused) {
+      pausedLedger = await evidenceLedger($, message, [], { paused: true })
+      if (!pausedLedger?.asks_user) return below
+    }
     const read = await transcript($)
     const rows = read ?? []
     const uses = known === null ? [] : known === undefined ? sinceLastPrompt(rows) : rows.flatMap(row => row.toolUses).filter(use => !known?.has(use.tool_use_id))
@@ -315,17 +315,17 @@ export const register: Register = on => {
     const isActive = ids.size > 0 || isWoken
     // The rewrite after a send-back goes through unchecked, but its checks still reach the guard ledger, which records whether the send-back cleared them.
     if (!isPaused && isSent) {
-      const rewrite = await findings(message, { isActive, isAskWanted, isListWanted, isChanged })
-      await evidenceLedger($, message, [], rewrite.checks, true)
+      await evidenceLedger($, message, [], { prompt: typedPrompt, active: isActive, changed: await isChanged(), rewrite: true })
       adoptCalls()
       return below
     }
-    const format = isPaused ? { messages: [], checks: {} } : await findings(message, { isActive, isAskWanted, isListWanted, isChanged })
-    const checks = format.messages
-    const ledger = await evidenceLedger($, isPaused ? '' : message, [], format.checks)
+    const ledger = isPaused
+      ? pausedLedger
+      : await evidenceLedger($, message, [], { prompt: typedPrompt, active: isActive, changed: await isChanged() })
+    const checks = isPaused ? [] : (ledger?.messages ?? [])
     // A woken or chat turn can ask the user without a tool call, so asking alone also earns the review.
     let review: string | undefined
-    if (isStarted && (isPaused || !isReviewed) && (ids.size > 0 || asksUser(message))) {
+    if (isStarted && (isPaused || !isReviewed) && (ids.size > 0 || Boolean(ledger?.asks_user))) {
       const model = (await $.settings.read().catch(() => ({ advisorModel: undefined }))).advisorModel
       if (typeof model === 'string' && model !== '') {
         // A paused answer's review does not stand in for the review of the answer that ends the turn.
@@ -377,7 +377,7 @@ async function reviewTurn($: EngineInterface, model: string, rows: readonly Sess
   const prompt = record(rows, request, ids, answer, previous)
   // The format checks' findings already go back with this review, so the reviewer spends its lines on other breaks.
   if (checks.length > 0) prompt.push({ text: `\n\n# Already sent back by the format checks; do not repeat these\n${checks.join('\n\n')}` })
-  if (ledger) prompt.push({ text: `\n\n# Intent card and findings\n${quote(JSON.stringify(ledger.card))}` })
+  if (ledger?.card) prompt.push({ text: `\n\n# Intent card and findings\n${quote(JSON.stringify(ledger.card))}` })
   if (isPaused) prompt.push({ text: '\n\n# Paused\nA subagent or workflow is still running, so this answer is not final: judge only what it asks the user and what it claims so far.' })
   const procedures = await Promise.all(PROCEDURES.map(path => $.fs.read(`${home}/${path}`).catch(() => '')))
   const sop = [rules, ...procedures.filter(text => text !== '')].join('\n\n')
@@ -398,26 +398,31 @@ async function reviewTurn($: EngineInterface, model: string, rows: readonly Sess
     return undefined
   }
   const candidates = parseConcerns(reply.text)
-  const remembered = candidates.length > 0 && ledger ? await evidenceLedger($, answer, candidates) : undefined
-  const concerns = remembered ? remembered.findings.map(f => `[${f.id}] ${f.concern}`) : candidates.map(f => f.concern)
+  const hasCard = Boolean(ledger?.card)
+  const remembered = candidates.length > 0 && hasCard ? await evidenceLedger($, answer, candidates) : undefined
+  const hasIds = Array.isArray(remembered?.findings)
+  const concerns = hasIds ? remembered!.findings.map(f => `[${f.id}] ${f.concern}`) : candidates.map(f => f.concern)
   if (concerns.length === 0) {
     $.ui.log(reply.text.trim() === 'PASS' ? `stop-review: ${model} passed the turn` : 'stop-review: no concerns to send')
     return undefined
   }
   $.ui.log(`stop-review: ${model} sent ${concerns.length} concern(s)`)
   await logFire($, 'stop-review:review', concerns.join(' | '))
+  const contextNote = hasCard ? ', with the task record as context,' : ''
+  const resolveHint = hasIds ? ' Resolve each F<n> with `,task finding resolve F<n> --fixed "<evidence>"` or `--rejected "<reason>"`.' : ''
+  const sawNote = hasCard ? 'It saw cut tool output plus the card, not the files.' : 'It saw cut tool output, not the files.'
   return (
-    `stop-review: ${model} reviewed this turn, with the task record as context, and raised:\n` +
+    `stop-review: ${model} reviewed this turn${contextNote} and raised:\n` +
     concerns.map(concern => `- ${concern}`).join('\n') +
     `\nCheck each one against the files. Fix it now when the fix is ${STEP}. ` +
     `Put one that needs the user's judgment (§1) under \`Decision needed:\` with your pick, ${PROPOSED}, ` +
-    'and one you cannot do now under `Open:` with its blocker; or reject it with evidence. Resolve each F<n> with `,task finding resolve F<n> --fixed "<evidence>"` or `--rejected "<reason>"`. It saw cut tool output plus the card, not the files.'
+    `and one you cannot do now under \`Open:\` with its blocker; or reject it with evidence.${resolveHint} ${sawNote}`
   )
 }
 
 
 type Concern = { anchor: string; concern: string; quote?: string }
-type Ledger = { card: Record<string, unknown>; findings: (Concern & { id: string })[] }
+type Ledger = { asks_user?: boolean; messages?: string[]; checks?: Record<string, boolean>; card?: Record<string, unknown> | null; findings: (Concern & { id: string })[] }
 
 const parseConcerns = (reply: string): Concern[] => {
   const concerns: Concern[] = []
@@ -450,13 +455,17 @@ async function sentBack($: EngineInterface) {
   } catch { /* The board row stays until the next Stop. */ }
 }
 
-// One Python owner handles CLI and Stop-time verification under the same store lock.
-// `format` holds each format check that ran and whether it fired; ,task logs them for `,task guards`.
-async function evidenceLedger($: EngineInterface, answer: string, concerns: Concern[] = [], format: Record<string, boolean> = {}, rewrite = false): Promise<Ledger | undefined> {
+// One Python owner (`evidence.py` via `,task`) handles CLI and Stop-time verification under the same store lock.
+async function evidenceLedger(
+  $: EngineInterface,
+  answer: string,
+  concerns: Concern[] = [],
+  options: { prompt?: string; active?: boolean; changed?: boolean; paused?: boolean; rewrite?: boolean } = {},
+): Promise<Ledger | undefined> {
   try {
-    const session = await $.session.id()
+    const [session, cwd] = [await $.session.id(), await $.session.cwd().catch(() => undefined)]
     const result = await $.process.run([',task', 'hook', 'evidence', '--harness', 'claude'], {
-      stdin: JSON.stringify({ session, answer, findings: concerns, format, rewrite }), timeoutMs: 15000,
+      stdin: JSON.stringify({ session, ...(cwd ? { cwd } : {}), answer, findings: concerns, ...options }), timeoutMs: 15000,
     })
     if (result.exitCode !== 0 || result.isStdoutTruncated) throw new Error(result.stderr || 'ledger unavailable')
     return JSON.parse(result.stdout) as Ledger

@@ -1,6 +1,6 @@
 // Managed by chezmoi. Keeps the session on the user's goal through `,task` (~/AGENTS.md §3 step 0).
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent"
-import { createIntentGuard, isShellTool, messageText, writePaths } from "{{ .chezmoi.homeDir }}/lib/shared/intent_guard.ts"
+import { createIntentGuard, isShellTool, messageText, patchText, shellCommand, writePaths } from "{{ .chezmoi.homeDir }}/lib/shared/intent_guard.ts"
 
 // OMP rebinds extensions to every subagent and advisor (`ctx.agent.kind === "sub"`); only the main session keeps the card.
 export default function (pi: ExtensionAPI) {
@@ -33,25 +33,28 @@ export default function (pi: ExtensionAPI) {
     if (context) return { message: { customType: "intent-guard", content: context, display: false } }
   })
 
-  // The first file edit without a card is refused once.
+  // The first file edit without a card is refused once; subagents still run sop-guard and behavior-map-guard.
   pi.on("tool_call", async (event, ctx) => {
-    if (ctx.agent.kind === "sub") return
     const input = event.input as Record<string, unknown>
     const paths = writePaths(event.toolName, input)
     if (!paths && !isShellTool(event.toolName)) return
-    const patch = typeof input.input === "string" ? input.input : undefined
-    const { deny } = await task("tool", { tool: event.toolName, paths: paths ?? [], patch, write: paths !== undefined, phase: "before", call_id: event.toolCallId }, ctx)
+    const patch = patchText(input)
+    const command = shellCommand(event.toolName, input)
+    const subagent = ctx.agent.kind === "sub"
+    const { deny } = await task("tool", { tool: event.toolName, paths: paths ?? [], ...(patch !== undefined ? { patch } : {}), ...(command !== undefined ? { command } : {}), ...(subagent ? { subagent: true } : {}), write: paths !== undefined, phase: "before", call_id: event.toolCallId }, ctx)
     if (deny) return { block: true, reason: deny }
   })
 
   // Scope notes reach the next request as trusted context.
   pi.on("tool_result", async (event, ctx) => {
-    if (ctx.agent.kind === "sub") return
-    await completions
-    const paths = writePaths(event.toolName, event.input)
-    const patch = typeof event.input.input === "string" ? event.input.input : undefined
-    const background = (event.details as { async?: { state?: string } } | undefined)?.async?.state === "running"
-    const { note } = await task("tool", { tool: event.toolName, paths: paths ?? [], patch, write: paths !== undefined, phase: "after", call_id: event.toolCallId, background }, ctx)
+    const subagent = ctx.agent.kind === "sub"
+    if (!subagent) await completions
+    const input = event.input as Record<string, unknown>
+    const paths = writePaths(event.toolName, input)
+    if (subagent && !paths) return
+    const patch = patchText(input)
+    const background = !subagent && (event.details as { async?: { state?: string } } | undefined)?.async?.state === "running"
+    const { note } = await task("tool", { tool: event.toolName, paths: paths ?? [], ...(patch !== undefined ? { patch } : {}), ...(subagent ? { subagent: true } : {}), write: paths !== undefined, phase: "after", call_id: event.toolCallId, background, failed: event.isError === true }, ctx)
     if (note) return { additionalContext: note }
   })
 

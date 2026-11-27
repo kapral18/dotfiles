@@ -14,7 +14,7 @@ const concern = (text: string) => answered(`concern: ${JSON.stringify({ anchor: 
 
 // The engine beneath the plugin: `rows` is the transcript, `replies` answer each review in turn.
 // `below` answers each Stop beneath the plugin in turn, then `{}`.
-const engine = (on: On, rows: { toolUses: Use[] }[], replies: unknown[], options: { settings?: Record<string, unknown>; below?: { block?: string }[]; rules?: string | Error; messages?: Error; card?: Record<string, unknown>; remembered?: { id: string; anchor: string; concern: string }[]; ledgerCalls?: { answer: string; format: Record<string, boolean>; rewrite: boolean }[]; argvs?: string[][] } = {}) => {
+const engine = (on: On, rows: { toolUses: Use[] }[], replies: unknown[], options: { settings?: Record<string, unknown>; below?: { block?: string }[]; rules?: string | Error; messages?: Error; card?: Record<string, unknown>; remembered?: { id: string; anchor: string; concern: string }[]; rawRemembered?: string; stdinPayloads?: Record<string, unknown>[]; ledgerCalls?: { answer: string; format: Record<string, boolean>; rewrite: boolean }[]; argvs?: string[][] } = {}) => {
   const sent: { model: string; prompt: string; system?: string; blocks?: readonly { text: string; cache?: true }[] }[] = []
   const ids = new Map<string, string>()
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
@@ -25,13 +25,37 @@ const engine = (on: On, rows: { toolUses: Use[] }[], replies: unknown[], options
   on('classic.Stop', () => options.below?.shift() ?? {})
   on('settings.read', () => ({ value: options.settings ?? { advisorModel: 'claude-opus-5-5' } }))
   // `sh` answers `same`, so no marker is made and no change shows through git.
-  // `,task hook evidence` returns the ledger when the options hold a card, else fails as with no card.
+  // `,task hook evidence` runs deterministic checks and returns the card/findings ledger when options hold a card.
   on('process.run', ($, e) => {
     options.argvs?.push([...e.argv])
-    if (e.argv[0] === ',task' && typeof e.init?.stdin === 'string') options.ledgerCalls?.push(JSON.parse(e.init.stdin))
-    return e.argv[0] === ',task'
-      ? { value: { exitCode: options.card === undefined ? 1 : 0, stdout: JSON.stringify({ card: options.card, findings: options.remembered ?? [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-      : { value: { exitCode: 0, stdout: 'same', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    if (e.argv[0] === ',task' && e.argv[2] === 'evidence' && typeof e.init?.stdin === 'string') {
+      const payload = JSON.parse(e.init.stdin) as { answer?: string; prompt?: string; active?: boolean; paused?: boolean; rewrite?: boolean; findings?: unknown[] }
+      options.stdinPayloads?.push(payload as Record<string, unknown>)
+      const answer = payload.answer ?? ''
+      const prompt = payload.prompt ?? ''
+      const asks_user = answer.replace(/`[^`\n]*`|\bhttps?:\/\/\S+/g, '').includes('?') || /^[\s>*_#-]*Decision needed(\*\*)?:/m.test(answer)
+      if (Array.isArray(payload.findings) && payload.findings.length > 0) {
+        return { value: { exitCode: options.card === undefined ? 1 : 0, stdout: options.rawRemembered ?? JSON.stringify({ card: options.card, findings: options.remembered ?? [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+      if (payload.paused) {
+        return { value: { exitCode: 0, stdout: JSON.stringify({ asks_user, messages: [], checks: {}, card: options.card ?? null, findings: [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+      const messages: string[] = []
+      const checks: Record<string, boolean> = { unreported: false }
+      if (payload.active && !/\blist the next steps\b/i.test(prompt)) {
+        const m = /^(?:#{1,6}\s+)?(?:\*\*)?(?:Known gaps|Next steps?):?/im.exec(answer)
+        checks.deferred = m !== null
+        if (m) messages.push(`The final message lists work under \`${m[0].trim()}\`, which the ~/AGENTS.md §3 step 8 report has no slot for.`)
+      }
+      if (payload.active && !/\bask me\b/i.test(prompt)) {
+        const q = /\?\s*$/.test(answer.trim()) && !/Decision needed:/i.test(answer) && !/Open:/i.test(answer)
+        checks.question = q
+        if (q) messages.push('The final message ends with a question outside `Decision needed:`.')
+      }
+      options.ledgerCalls?.push({ answer, format: checks, rewrite: Boolean(payload.rewrite) })
+      return { value: { exitCode: 0, stdout: JSON.stringify({ asks_user, messages, checks, card: options.card ?? null, findings: [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    return { value: { exitCode: 0, stdout: 'same', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.id', () => ({ value: 's1' }))
   on('session.messages', () => {
@@ -541,10 +565,24 @@ test('gives the reviewer the intent card last, when this session wrote one', asy
   expect(sent[0]?.prompt).toContain('already handled')
 })
 
-test('WHEN a finding is remembered SHOULD return its stable ID', async ($, on) => {
-  engine(on, turn, [concern('missing check')], { card: { goal: 'verify' }, remembered: [{ id: 'F3', anchor: 'a:1', concern: 'missing check' }] })
+test('WHEN a finding is remembered SHOULD return its stable ID and pass cwd', async ($, on) => {
+  const stdinPayloads: Record<string, unknown>[] = []
+  engine(on, turn, [concern('missing check')], { card: { goal: 'verify' }, remembered: [{ id: 'F3', anchor: 'a:1', concern: 'missing check' }], stdinPayloads })
+  on('session.cwd', () => ({ value: '/repo' }))
   await run($, 'go')
-  expect((await $.classic.Stop(stop('Done.'))).block).toContain('[F3] missing check')
+  const withCard = (await $.classic.Stop(stop('Done.'))).block ?? ''
+  expect(withCard).toContain('[F3] missing check')
+  expect(withCard).toContain('with the task record as context')
+  expect(withCard).toContain('Resolve each F<n>')
+  expect(stdinPayloads[0]?.cwd).toBe('/repo')
+})
+
+test('WHEN lock timeout returns empty JSON SHOULD fall back to unnumbered concerns', async ($, on) => {
+  engine(on, turn, [concern('fallback check')], { card: { goal: 'verify' }, rawRemembered: '{}' })
+  await run($, 'go')
+  const block = (await $.classic.Stop(stop('Done.'))).block ?? ''
+  expect(block).toContain('- fallback check')
+  expect(block).not.toContain('Resolve each F<n>')
 })
 
 test('WHEN the ledger suppresses a resolved repeat SHOULD let the answer through', async ($, on) => {
