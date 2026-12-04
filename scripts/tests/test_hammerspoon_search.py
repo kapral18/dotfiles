@@ -154,6 +154,12 @@ hs = {
   configdir = tostring(arg[1]):match('^(.*)/[^/]+$'),
   fs = {
     attributes = function(path, key) return files[path] and files[path][key] end,
+    symlinkAttributes = function(path, key)
+      local entry = files[path]
+      if not entry then return nil end
+      if key == 'mode' and entry.target then return 'link' end
+      return entry[key]
+    end,
     pathToAbsolute = function(path) return files[path] and (files[path].target or path) end,
     dir = function(path)
       local index = 0
@@ -238,6 +244,9 @@ local function answer(text, transliteration)
   local body = 'translation:' .. tostring(text)
   payloads[body] = { translation = text, transliteration = transliteration or text }
   return { choices = { { message = { content = body } } } }
+end
+local function plainAnswer(text)
+  return { choices = { { message = { content = text } } } }
 end
 local function findChoice(key, value)
   for _, choice in ipairs(chooser.items) do
@@ -400,15 +409,23 @@ assert(first.messages[1].content:find('"transliteration"', 1, true), 'Latin read
 equal(posts[1].headers.Authorization, 'Bearer sk-test')
 -- Translated text must never reach a tool-enabled request; pass needs both Homebrew prefixes.
 equal(first.tools, nil)
-equal(first.reasoning.enabled, false)
+equal(first.model, 'google/gemini-3.8-flash')
+equal(first.reasoning.effort, 'low')
+equal(first.reasoning.enabled, nil)
 equal(first.provider.sort, 'throughput')
 assert(tasks[1].arguments[2]:find('/opt/homebrew/bin:/usr/local/bin:', 1, true), tasks[1].arguments[2])
 assert(tasks[1].arguments[2]:find('pass show openrouter/api/token', 1, true), tasks[1].arguments[2])
 chatReply(1, 200, answer(' Привет \n'))
 equal(chooser.items[1].text, 'Привет')
+assert(not chooser.items[1].subText:find('Привет', 1, true), 'identical reading was repeated')
 typeQuery('tr de Hello'); tick()
 equal(#tasks, 1)
-chatReply(2, 200, answer('Hallo'))
+local secondPrompt = chatRequest(2).messages[1].content
+assert(not secondPrompt:find('"transliteration"', 1, true), secondPrompt)
+assert(not secondPrompt:find('native script', 1, true), secondPrompt)
+assert(not secondPrompt:find('not an English translation', 1, true), secondPrompt)
+chatReply(2, 200, plainAnswer(' Hallo \n'))
+equal(chooser.items[1].text, 'Hallo')
 assert(not chooser.items[1].subText:find('Hallo', 1, true), 'Latin-script output was repeated')
 chooser:select(1)
 equal(copied[1], 'Hallo')
@@ -430,7 +447,7 @@ app.show()
 typeQuery('tr ru Hello'); tick()
 passReply(1, 0, 'sk-test\n')
 typeQuery('tr de Hello'); tick()
-chatReply(2, 200, answer('Hallo'))
+chatReply(2, 200, plainAnswer('Hallo'))
 chatReply(1, 200, answer('Привет'))
 equal(chooser.items[1].copy, 'Hallo')
 """)
@@ -476,8 +493,12 @@ passReply(1, 0, 'sk-test\n')
 local prompt = chatRequest(1).messages[1].content
 assert(prompt:find('into English', 1, true), prompt)
 assert(prompt:find('The text is in Russian', 1, true), prompt)
+assert(not prompt:find('"transliteration"', 1, true), prompt)
 typeQuery('tr zh-HANT hi'); tick()
-assert(chatRequest(2).messages[1].content:find('into Traditional Chinese', 1, true), 'Traditional Chinese missing')
+local zh = chatRequest(2).messages[1].content
+assert(zh:find('into Traditional Chinese', 1, true), 'Traditional Chinese missing')
+assert(zh:find('"transliteration"', 1, true), 'non-Latin mixed-case target missing transliteration')
+assert(zh:find('the Traditional Chinese translation in its native script', 1, true), zh)
 typeQuery('tr xx hi'); tick()
 equal(chooser.items[1].text, 'Unsupported language: xx. Use one of: ar, az, de, el, en, es, fa, fr, he, hi, hy, id, it, ja, ka, ko, la, nl, pl, pt, ru, sv, tr, uk, vi, zh, zh-Hant.')
 equal(#posts, 2)
@@ -739,6 +760,114 @@ typeQuery('résumé')
 equal(chooser.items[1].app, '/Applications/Résumé.app')
 typeQuery('über')
 equal(chooser.items[1].valid, false)
+""")
+
+    def test_should_defer_and_cache_bounded_app_scans_without_missing_changes(self):
+        self.run_lua(r"""
+local now = 200
+os.time = function() return now end
+local scanned = false
+local real_dir = hs.fs.dir
+hs.fs.dir = function(path)
+  scanned = true
+  return real_dir(path)
+end
+
+files['/Applications'] = { mode = 'directory', change = 100, entries = { 'A', 'Alias.app', 'Utilities' } }
+files['/Applications/Alias.app'] = { mode = 'directory', target = '/Applications/Utilities/Café.app' }
+files['/Applications/Utilities'] = { mode = 'directory', change = 100, entries = { 'Café.app' } }
+files['/Applications/Utilities/Café.app'] = { mode = 'directory' }
+files['/Applications/A'] = { mode = 'directory', change = 100, entries = { 'B' } }
+files['/Applications/A/B'] = { mode = 'directory', change = 100, entries = { 'Deep.app', 'C' } }
+files['/Applications/A/B/Deep.app'] = { mode = 'directory' }
+files['/Applications/A/B/C'] = { mode = 'directory', change = 100, entries = { 'TooDeep.app' } }
+files['/Applications/A/B/C/TooDeep.app'] = { mode = 'directory' }
+
+app.show()
+equal(scanned, false)
+
+typeQuery('Deep')
+equal(chooser.items[1].app, '/Applications/A/B/Deep.app')
+typeQuery('TooDeep')
+equal(chooser.items[1].valid, false)
+
+table.insert(files['/Applications'].entries, 'Fresh.app')
+files['/Applications/Fresh.app'] = { mode = 'directory' }
+files['/Applications'].change = 150
+chooser:hide()
+app.show()
+typeQuery('Fresh')
+equal(chooser.items[1].app, '/Applications/Fresh.app')
+
+files['/Applications/Utilities/Café.app'] = nil
+chooser:hide()
+app.show()
+typeQuery('Café')
+equal(chooser.items[1].valid, false)
+
+files['/Applications'].change = 200
+chooser:hide()
+app.show()
+typeQuery('Fresh')
+table.insert(files['/Applications'].entries, 'SameSecond.app')
+files['/Applications/SameSecond.app'] = { mode = 'directory' }
+chooser:hide()
+app.show()
+typeQuery('SameSecond')
+equal(chooser.items[1].app, '/Applications/SameSecond.app')
+""")
+
+    def test_should_show_short_privacy_subpage_titles_and_keep_descriptions_searchable(self):
+        self.run_lua(r"""
+local ext = '/System/Library/ExtensionKit/Extensions'
+local bundle = ext .. '/SecurityPrivacyExtension.appex'
+local lproj = bundle .. '/Contents/Resources/en.lproj'
+files[ext] = { mode = 'directory', entries = { 'SecurityPrivacyExtension.appex' } }
+files[bundle] = { mode = 'directory' }
+files[lproj] = { mode = 'directory', entries = { 'PrivacySecurity.searchTerms' } }
+local plists = {
+  [bundle .. '/Contents/Info.plist'] = {
+    CFBundleIdentifier = 'com.apple.settings.PrivacySecurity.extension',
+    EXAppExtensionAttributes = {
+      EXExtensionPointIdentifier = 'com.apple.Settings.extension.ui',
+      SettingsExtensionAttributes = {
+        allowsXAppleSystemPreferencesURLScheme = true,
+        alt_name = 'Privacy & Security',
+      },
+    },
+  },
+  [lproj .. '/PrivacySecurity.searchTerms'] = {
+    Privacy_AllFiles = {
+      localizableStrings = {
+        { title = 'Allow applications to access all user files', index = 'files, full disk access, complete, full, disk' },
+      },
+    },
+    Privacy_DevTools = {
+      localizableStrings = {
+        { title = 'Allow applications to use developer tools', index = 'developer' },
+        { title = 'Enable Processor Trace', index = 'trace' },
+      },
+    },
+  },
+}
+hs.plist = { read = function(path) return plists[path] end }
+
+app.show()
+typeQuery('full disk')
+equal(chooser.items[1].text, 'Full Disk Access')
+equal(chooser.items[1].subText, 'System Settings → Privacy & Security · Allow applications to access all user files')
+
+typeQuery('all user files')
+equal(chooser.items[1].text, 'Full Disk Access')
+equal(chooser.items[1].url, 'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles')
+
+typeQuery('developer tools')
+equal(chooser.items[1].text, 'Developer Tools')
+equal(chooser.items[1].subText, 'System Settings → Privacy & Security · Allow applications to use developer tools')
+
+typeQuery('processor trace')
+equal(chooser.items[1].text, 'Enable Processor Trace')
+equal(chooser.items[1].subText, 'System Settings → Privacy & Security')
 """)
 
     def test_should_copy_signed_emoji_aliases_and_accented_case_variants(self):

@@ -65,7 +65,7 @@
   "model": "fable",
   "advisorModel": "opus",
   "effortLevel": "medium",
-  "autoCompactWindow": 600000,
+  "autoCompactWindow": 700000,
   "autoMemoryEnabled": false,
   "subagentPromptCacheTtl": "1h",
   "awaySummaryEnabled": false,
@@ -79,11 +79,11 @@
   "modelSettings": {
     "claude-opus-5-5": {
       "effortLevel": "medium",
-      "autoCompactWindow": 600000
+      "autoCompactWindow": 700000
     },
     "claude-fable-5-2": {
       "effortLevel": "medium",
-      "autoCompactWindow": 1000000
+      "autoCompactWindow": 700000
     }
   },
   "skipDangerousModePermissionPrompt": true,

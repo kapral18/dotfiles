@@ -114,6 +114,7 @@ def run_shard(shard: Shard) -> tuple[Shard, int, float, str, str]:
             [sys.executable, "-m", "unittest", "-v", shard.target],
             cwd=work,
             env=env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
         )

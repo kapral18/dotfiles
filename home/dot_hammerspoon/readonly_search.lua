@@ -1,6 +1,7 @@
 local M = {}
 local characters = require("characters")
 local applications = require("applications")
+local system_settings = require("system_settings")
 local providers = {
   ud = require("urban_dictionary"),
   gh = require("github"),
@@ -16,6 +17,8 @@ local pending
 local cancel
 local launches = {}
 local shutting_down = false
+local apps_checked = false
+local warmup
 
 local function open(arguments, failure)
   local task
@@ -77,15 +80,31 @@ local function commands(prefix)
   table.sort(choices, function(left, right)
     return left.query < right.query
   end)
-  local apps = prefix ~= "" and applications.search(prefix) or {}
-  for _, choice in ipairs(choices) do
-    apps[#apps + 1] = choice
+  local results = {}
+  if prefix ~= "" then
+    if not apps_checked then
+      applications.refresh()
+      apps_checked = true
+    end
+    results = applications.search(prefix)
   end
-  if #apps == 0 then
-    message("No matching applications — use tr, gh, emoji, sym or ud for other searches")
+  for _, choice in ipairs(choices) do
+    results[#results + 1] = choice
+  end
+  if prefix ~= "" then
+    for _, choice in ipairs(system_settings.search(prefix)) do
+      results[#results + 1] = choice
+    end
+    if warmup then
+      warmup:stop()
+      warmup = nil
+    end
+  end
+  if #results == 0 then
+    message("No matching applications or settings — use tr, gh, emoji, sym or ud for other searches")
     return
   end
-  set_choices(apps)
+  set_choices(results)
 end
 
 local function query_changed(query)
@@ -126,7 +145,7 @@ function M.show(query)
     return
   end
   invalidate()
-  applications.refresh()
+  apps_checked = false
   set_choices({})
   chooser:query(query or ""):show()
   panel_tap:start()
@@ -164,7 +183,7 @@ chooser = hs.chooser.new(function(choice)
     open({ "-a", choice.app }, failure)
   end
 end)
-chooser:rows(8):width(55):placeholderText("Find apps, or use tr · gh · emoji · sym · ud")
+chooser:rows(8):width(55):placeholderText("Find apps or settings, or use tr · gh · emoji · sym · ud")
 chooser:queryChangedCallback(query_changed)
 -- The chooser's own key monitors (Escape, arrows, Ctrl-N/P) do nothing while another app
 -- is active, which is the usual case after the double-Command gesture. One keyDown tap owns
@@ -217,6 +236,10 @@ end)
 local previous_shutdown = hs.shutdownCallback
 hs.shutdownCallback = function()
   shutting_down = true
+  if warmup then
+    warmup:stop()
+    warmup = nil
+  end
   invalidate()
   -- Native chooser GC clears callbacks without hiding the window.
   chooser:hide()
@@ -230,5 +253,11 @@ hs.shutdownCallback = function()
     previous_shutdown()
   end
 end
+
+warmup = hs.timer.doAfter(0, function()
+  warmup = nil
+  applications.refresh()
+  system_settings.refresh()
+end)
 
 return M

@@ -18,14 +18,6 @@ stripComponents = 2
 include = ["*/data/*.txt"]
 refreshPeriod = "24h"
 
-[".config/bat/themes"]
-type = "archive"
-url = "https://codeload.github.com/catppuccin/bat/tar.gz/refs/heads/main"
-stripComponents = 2
-include = ["*/themes/*"]
-exact = true
-refreshPeriod = "168h"
-
 [".config/yazi/flavors"]
 type = "archive"
 url = "https://codeload.github.com/yazi-rs/flavors/tar.gz/refs/heads/main"

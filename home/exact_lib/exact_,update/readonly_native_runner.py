@@ -16,10 +16,11 @@ import tempfile
 from pathlib import Path
 
 CATEGORIES = {"brew", "casks", "gh", "mise", "cargo", "pnpm", "gems", "go", "uv"}
-# These install packages that run on mise runtimes, so they wait for the mise step's upgrades.
-ON_MISE = {"cargo", "pnpm", "gems", "go"}
-# dekit starts a dependent only after its dependency exits 0, so these jobs always exit 0.
-DEPENDED_ON = {"mise"}
+# Package managers wait for the lane that upgrades their binary or runtime.
+DEPENDENTS = {
+    "brew": {"gh", "mise", "uv"},
+    "mise": {"cargo", "pnpm", "gems", "go"},
+}
 XDG_KEYS = ("XDG_RUNTIME_DIR", "XDG_STATE_HOME")
 
 
@@ -83,6 +84,8 @@ class NativeRunner:
         # chezmoi otherwise reports deployed 0644 files as mode changes.
         mask = os.umask(0)
         os.umask(mask)
+        selected = set(self.args.categories)
+        depended_on = {parent for parent, children in DEPENDENTS.items() if parent in selected and children & selected}
         tasks = {}
         for category in self.args.categories:
             wrapper = self.root / f"{category}.sh"
@@ -90,13 +93,13 @@ class NativeRunner:
             if self.args.verbose:
                 command.append("--verbose")
             completion = shlex.quote(str(self.root / f"{category}.rc"))
-            # A failed mise step still lets its dependents run; its result stays in the
-            # .rc file. A trapped INT lets the mise wrapper outlive a Ctrl-C in its pane.
-            exit_code = "0" if category in DEPENDED_ON else '"$rc"'
+            # dekit starts dependents only after exit 0; real status stays in .rc.
+            # Trapping INT lets a depended-on wrapper record rc=130 and exit 0 on Ctrl-C in its pane.
+            exit_code = "0" if category in depended_on else '"$rc"'
             wrapper.write_text(
                 "#!/usr/bin/env bash\n"
                 + f"umask {mask:04o}\n"
-                + ("trap : INT\n" if category == "mise" else "")
+                + ("trap : INT\n" if category in depended_on else "")
                 + shlex.join(command)
                 + '\nrc=$?\nprintf "%s\\n" "$rc" > '
                 + completion
@@ -110,8 +113,9 @@ class NativeRunner:
                 "cwd": os.getcwd(),
                 "env": {**task_env, "UPDATE_TALLY_FILE": str(self.root / f"{category}.tally")},
             }
-            if category in ON_MISE and "mise" in self.args.categories:
-                tasks[category]["deps"] = ["mise"]
+            deps = [parent for parent, children in DEPENDENTS.items() if parent in selected and category in children]
+            if deps:
+                tasks[category]["deps"] = deps
         (self.root / "dekit.yaml").write_text(
             json.dumps({"kernel": {"path": self.dekit}, "tasks": tasks}), encoding="utf-8"
         )

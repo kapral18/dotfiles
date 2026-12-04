@@ -156,53 +156,65 @@ import sys
 root = Path(sys.argv[2])
 command = sys.argv[3:]
 config = json.loads((root / "dekit.yaml").read_text())
-with open(os.environ["UPDATE_TEST_CALLS"], "a") as log:
-    log.write(json.dumps({"command": command, "root": str(root), "config": config,
-                          "env": {key: os.environ.get(key) for key in
-                                  ("HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME")}}) + "\n")
+entry = {
+    "command": command,
+    "root": str(root),
+    "config": config,
+    "env": {key: os.environ.get(key) for key in ("HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME")},
+}
 mode = os.environ.get("UPDATE_TEST_MODE", "complete")
-if command == ["up"]:
-    if mode == "remove_original":
-        Path(os.environ["UPDATE_TEST_ORIGINAL_DEKIT"]).unlink()
-    if mode == "up_failure":
-        sys.exit(19)
-    if mode not in ("early_q", "early_Q", "hold"):
-        for task in config["tasks"].values():
-            env = dict(os.environ)
-            for key, value in task["env"].items():
-                if value is None:
-                    env.pop(key, None)
-                else:
-                    env[key] = value
-            subprocess.run(task["cmd"], env=env, cwd=task["cwd"])
-    if mode.startswith("token:"):
-        (root / "uv.rc").write_text(mode[len("token:"):])
-    if mode == "missing":
-        (root / "uv.rc").unlink()
-elif command == ["attach", "--no-start"]:
-    if mode == "attach_failure":
-        sys.exit(23)
-    if mode == "hold":
-        Path(os.environ["UPDATE_TEST_READY"]).touch()
-        while True:
-            signal.pause()
-elif command == ["runner", "stop"]:
-    if mode == "stop_failure":
-        print("Error: Runner is not running.", file=sys.stderr)
-        sys.exit(1)
-elif command == ["runner", "status", "--json"]:
-    status = os.environ.get("UPDATE_TEST_RUNNER_STATUS", "running")
-    if status == "query_failure":
-        print('{"status":"absent"}')
-        sys.exit(31)
-    if status == "malformed":
-        print("{")
-    elif status == "wrong_shape":
-        print("[]")
+try:
+    if command == ["up"]:
+        if mode == "remove_original":
+            Path(os.environ["UPDATE_TEST_ORIGINAL_DEKIT"]).unlink()
+        if mode == "up_failure":
+            sys.exit(19)
+        if mode not in ("early_q", "early_Q", "hold"):
+            wrapper_rcs = {}
+            for name, task in config["tasks"].items():
+                if any(wrapper_rcs.get(dep) != 0 for dep in task.get("deps", ())):
+                    continue
+                env = dict(os.environ)
+                for key, value in task["env"].items():
+                    if value is None:
+                        env.pop(key, None)
+                    else:
+                        env[key] = value
+                wrapper_rcs[name] = subprocess.run(
+                    task["cmd"], env=env, cwd=task["cwd"], start_new_session=True
+                ).returncode
+            entry["wrapper_rcs"] = wrapper_rcs
+        if mode.startswith("token:"):
+            (root / "uv.rc").write_text(mode[len("token:"):])
+        if mode == "missing":
+            (root / "uv.rc").unlink()
+    elif command == ["attach", "--no-start"]:
+        if mode == "attach_failure":
+            sys.exit(23)
+        if mode == "hold":
+            Path(os.environ["UPDATE_TEST_READY"]).touch()
+            while True:
+                signal.pause()
+    elif command == ["runner", "stop"]:
+        if mode == "stop_failure":
+            print("Error: Runner is not running.", file=sys.stderr)
+            sys.exit(1)
+    elif command == ["runner", "status", "--json"]:
+        status = os.environ.get("UPDATE_TEST_RUNNER_STATUS", "running")
+        if status == "query_failure":
+            print('{"status":"absent"}')
+            sys.exit(31)
+        if status == "malformed":
+            print("{")
+        elif status == "wrong_shape":
+            print("[]")
+        else:
+            print(json.dumps({"status": status}))
     else:
-        print(json.dumps({"status": status}))
-else:
-    sys.exit(42)
+        sys.exit(42)
+finally:
+    with open(os.environ["UPDATE_TEST_CALLS"], "a") as log:
+        log.write(json.dumps(entry) + "\n")
 """
 
 
@@ -269,6 +281,75 @@ exit "${{UPDATE_TEST_{category.upper()}_RC:-0}}"
         self.assertEqual(set(calls[0]["config"]["tasks"]), {"gh", "uv"})
         self.assertFalse(Path(calls[0]["root"]).exists())
         self.assertEqual(set(self.steps.read_text().splitlines()), {"gh", "uv"})
+
+    def test_when_brew_or_mise_has_dependents_should_order_deps_and_unblock_on_failure(self) -> None:
+        self.write_command(
+            "brew",
+            "#!/bin/bash\n"
+            'if [ "$1" = upgrade ] && [ "$2" = --formula ]; then\n'
+            '  if [ "${UPDATE_TEST_BREW_INT:-0}" = 1 ]; then kill -INT 0; fi\n'
+            '  exit "${UPDATE_TEST_BREW_RC:-0}"\n'
+            "fi\n"
+            "exit 0\n",
+        )
+        self.write_command(
+            "mise",
+            '#!/bin/bash\nif [ "$1" = install ]; then exit "${UPDATE_TEST_MISE_RC:-0}"; fi\nexit 0\n',
+        )
+        self.write_command("gem", "#!/bin/bash\nexit 0\n")
+        self.env["UPDATE_TEST_BREW_RC"] = "5"
+        self.env["UPDATE_TEST_MISE_RC"] = "6"
+
+        result = self.run_update(["--only", "brew,casks,gh,mise,uv,cargo,pnpm,gems,go"])
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("2 failed", result.stdout)
+        launch = self.invocations()[0]
+        actual_deps = {name: task.get("deps") for name, task in launch["config"]["tasks"].items()}
+        expected_deps = {
+            "brew": None,
+            "casks": None,
+            "gh": ["brew"],
+            "mise": ["brew"],
+            "uv": ["brew"],
+            "cargo": ["mise"],
+            "pnpm": ["mise"],
+            "gems": ["mise"],
+            "go": ["mise"],
+        }
+        self.assertEqual(actual_deps, expected_deps)
+        self.assertEqual(launch["wrapper_rcs"]["brew"], 0)
+        self.assertEqual(launch["wrapper_rcs"]["mise"], 0)
+        self.assertEqual(set(launch["wrapper_rcs"]), set(expected_deps))
+
+        self.calls.unlink()
+        solo = self.run_update(["--only", "brew,casks"])
+
+        self.assertEqual(solo.returncode, 1, solo.stdout + solo.stderr)
+        solo_launch = self.invocations()[0]
+        self.assertNotIn("deps", solo_launch["config"]["tasks"]["brew"])
+        self.assertNotIn("deps", solo_launch["config"]["tasks"]["casks"])
+        self.assertEqual(solo_launch["wrapper_rcs"]["brew"], 1)
+
+        self.calls.unlink()
+        self.env["UPDATE_TEST_BREW_INT"] = "1"
+        interrupted = self.run_update(["--only", "brew,uv"])
+        self.assertEqual(interrupted.returncode, 1, interrupted.stdout + interrupted.stderr)
+        self.assertIn("uv starts after brew", interrupted.stdout)
+        self.assertNotIn("gh, mise and uv", interrupted.stdout)
+        int_launch = self.invocations()[0]
+        self.assertEqual(int_launch["wrapper_rcs"], {"brew": 0, "uv": 0})
+        self.assertIn("3 updated", interrupted.stdout)
+        self.assertIn("1 failed", interrupted.stdout)
+
+        self.calls.unlink()
+        self.env.pop("UPDATE_TEST_BREW_INT", None)
+        partial_mise = self.run_update(["--only", "brew,mise"])
+        self.assertEqual(partial_mise.returncode, 1, partial_mise.stdout + partial_mise.stderr)
+        self.assertIn("mise starts after brew", partial_mise.stdout)
+        self.assertIn("the mise pane waits for its ,mise-bump menu", partial_mise.stdout)
+        self.assertNotIn("cargo", partial_mise.stdout)
+        self.assertEqual(self.invocations()[0]["wrapper_rcs"], {"brew": 0, "mise": 1})
 
     def test_when_a_parallel_lane_skips_should_count_it_as_skipped(self) -> None:
         (self.bin / "uv").unlink()

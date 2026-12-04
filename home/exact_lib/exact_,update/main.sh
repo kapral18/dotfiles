@@ -56,10 +56,20 @@ while [ $# -gt 0 ]; do
     -n | --dry-run) dry_run=1 ;;
     -v | --verbose) verbose=1 ;;
     -o | --only)
+      if [ $# -lt 2 ]; then
+        echo "Missing argument for $1" >&2
+        show_usage >&2
+        exit 1
+      fi
       shift
       only="$1"
       ;;
     -s | --skip)
+      if [ $# -lt 2 ]; then
+        echo "Missing argument for $1" >&2
+        show_usage >&2
+        exit 1
+      fi
       shift
       skip_list="$1"
       ;;
@@ -200,6 +210,27 @@ _short_label() {
   printf '%s' "${1#update_}"
 }
 
+_active_list() {
+  local active="$1"
+  shift
+  local -a found=()
+  local item
+  for item in "$@"; do
+    [[ "$active" == *" $item "* ]] && found+=("$item")
+  done
+  local n=${#found[@]}
+  [ "$n" -eq 0 ] && return 1
+  if [ "$n" -eq 1 ]; then
+    printf '%s' "${found[0]}"
+    return 0
+  fi
+  local joined="${found[0]}" i
+  for ((i = 1; i < n - 1; i++)); do
+    joined+=", ${found[i]}"
+  done
+  printf '%s and %s' "$joined" "${found[n - 1]}"
+}
+
 run_parallel() {
   local -a funcs=("$@")
 
@@ -236,8 +267,18 @@ run_parallel() {
   [ "$verbose" -eq 1 ] && runner_args+=(--verbose)
 
   step_info "running ${#active_funcs[@]} steps in parallel (dekit TUI — q or Q closes updates)"
-  if [[ " ${active_labels[*]} " == *" mise "* ]]; then
-    step_info "the mise pane waits for its ,mise-bump menu; cargo, pnpm, gems and go start after it"
+  local active_str=" ${active_labels[*]} " waiting="" verb=""
+  if [[ "$active_str" == *" brew "* ]] && waiting=$(_active_list "$active_str" gh mise uv); then
+    if [[ "$waiting" == *" and "* ]]; then verb=start; else verb=starts; fi
+    step_info "$waiting $verb after brew"
+  fi
+  if [[ "$active_str" == *" mise "* ]]; then
+    if waiting=$(_active_list "$active_str" cargo pnpm gems go); then
+      if [[ "$waiting" == *" and "* ]]; then verb=start; else verb=starts; fi
+      step_info "the mise pane waits for its ,mise-bump menu; $waiting $verb after it"
+    else
+      step_info "the mise pane waits for its ,mise-bump menu"
+    fi
   fi
   python3 "$helper" "${runner_args[@]}" "${active_labels[@]}" <&0 &
   helper_pid=$!
