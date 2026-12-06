@@ -1,35 +1,26 @@
-# Video recording
+# Video Recording
 
-## Video Recording: Skip the Extension Path
+Load only after the capture plan classifies an item as video (a static state needing a setup action stays a screenshot unless the setup action is the fixed behavior).
 
-Use this section only after the capture plan has classified an item as video.
-A static state that needs a setup action to reach it stays screenshot-classified when the setup action is not the fixed behavior.
+## Extension path caveat (`chrome.tabCapture`)
 
-`recording.start/stop` (extension `chrome.tabCapture`) can silently produce empty files:
-`start` succeeds, `stop` returns a plausible `duration`, but `size` is ~749 B (mp4 header only) or 0.
-Verified on both Dia and real Chrome with the bundled extension (playwriter 0.4.0 / extension 0.0.97);
-codec support, activeTab grant, tab focus, and window visibility were all confirmed and did not help.
+`recording.start/stop` can silently return ~749 B (mp4 header only) or 0 B despite plausible `duration` (verified on Dia and Chrome with playwriter 0.4.0 / extension 0.0.97).
+`activeTab` grants also reset on navigation or reload, forcing manual re-clicks.
 
-Rules:
+- Always check `result.size` first after `recording.stop` (<50 KB for a multi-second clip = empty).
+- On an empty clip, do NOT loop on icon clicks, grants, reloads, or another browser —
+  switch immediately to Playwright's `recordVideo` below.
+- If using extension recording without a required frame ratio, pass `aspectRatio: null` to `recording.start` to avoid automatic viewport resize.
 
-- After every `recording.stop`, check `result.size` before doing anything else.
-  Under ~50 KB for a multi-second clip means no frames were captured.
-- On an empty file, do not loop on icon clicks, grants, reloads, or another browser — the pipeline is broken;
-  switch immediately to Playwright's built-in recorder below.
-- The activeTab grant from an icon click survives in-page keyboard/mouse actions but dies on any navigation or reload;
-  each re-grant needs a human click. This burns user round-trips — another reason to prefer the built-in recorder for video.
+## Reliable path: Playwright `recordVideo`
 
-### Reliable path: plain Playwright `recordVideo`
+Headless, reproducible, no extension clicks (`playwriter` CLI has no `--record` flag).
+Fixed viewport here matches the isolated video frame only; follow `~/.agents/skills/k-playwriter/SKILL.md` for attached browsers.
 
-The fixed viewport below belongs to this isolated headless recording, where it matches the video frame.
-Do not copy it into ordinary attached-browser setup; follow the viewport rule in `~/.agents/skills/k-playwriter/SKILL.md`.
-If using extension recording without a required frame ratio, pass `aspectRatio: null` to `recording.start` to skip its automatic viewport resize.
-
-Works headless, needs no extension or user clicks, fully reproducible.
-Pass `NODE_PATH` on the same `node` invocation (or `export` it in the shell that will run every recorder) so child processes resolve `playwright-core`:
+Run with `NODE_PATH` set on the invocation so `playwright-core` resolves:
 
 ```bash
-NODE_PATH="$PWD/node_modules" node /tmp/record.js   # reuse the repo's playwright-core
+NODE_PATH="$PWD/node_modules" node /tmp/record.js
 ```
 
 ```js
@@ -58,11 +49,9 @@ record().catch((error) => {
 });
 ```
 
-`playwriter` CLI has no `--record` flag — use `Browser.newContext({ recordVideo })` as above (verified playwriter 0.4.0).
+## Post-process & verify
 
-Post-process: `ffmpeg -i in.webm -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4`, then trim the login/load lead-in with `-ss <sec>`.
-The video starts at page creation, so capture the trim point instead of guessing:
-`const t0 = Date.now()` after `newPage()`, then log `(Date.now() - t0) / 1000` when the scenario starts and use it (minus ~0.5s) as `-ss`.
-Published clips start at the proving interaction; leave login/welcome/idle load out of the uploaded file.
-Verify content by extracting frames (`ffmpeg -vf fps=1 f-%02d.png`) and reading them —
-a green status probe is not proof the video shows the behavior.
+1. Record `const t0 = Date.now()` right after `newPage()` and log `(Date.now() - t0) / 1000` when the proving interaction starts;
+   subtract ~0.5 s for `-ss` so login/load lead-in is trimmed out.
+2. Encode: `ffmpeg -ss <sec> -i in.webm -c:v libx264 -pix_fmt yuv420p -movflags +faststart out.mp4`.
+3. Extract frames (`ffmpeg -vf fps=1 f-%02d.png`) and inspect them visually — status probes do not prove rendered content.

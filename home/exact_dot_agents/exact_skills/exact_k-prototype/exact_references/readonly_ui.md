@@ -1,79 +1,26 @@
 # UI Prototype
 
-Generate **several radically different UI variations** on a single route, switchable from a floating bottom bar.
-The user flips between variants in the browser, picks one (or steals bits from each), then throws the rest away.
+Generate radically different UI variations on one route, switchable via `?variant=` and a floating bottom bar.
+For logic/state questions, use `~/.agents/skills/k-prototype/references/logic.md`.
 
-Right shape when: "what should this page look like", "show a few options for this dashboard before committing", "try a different layout".
-If the question is about logic/state, wrong branch — use `~/.agents/skills/k-prototype/references/logic.md`.
+## Sub-shape (prefer A)
 
-## Two sub-shapes — strongly prefer sub-shape A
-
-A UI prototype is far easier to judge when it butts up against the rest of the app — real header, real sidebar, real data, real density.
-A throwaway route on its own is a vacuum where every variant looks fine.
-
-### Sub-shape A — adjustment to an existing page (preferred)
-
-The route already exists. Variants render **on the same route**, gated by a `?variant=` URL search param.
-Existing data fetching, params, and auth all stay — only the rendering swaps.
-If the thing being prototyped has no page yet but _would naturally live inside one_ (a new section of the dashboard, a new card, a new step in a flow), that is still sub-shape A: mount the variants inside the host page.
-
-### Sub-shape B — a new page (last resort)
-
-Only when the thing genuinely has no existing page to live inside.
-Create a **throwaway route** following the project's existing routing convention; name it so it is obviously a prototype.
-Same `?variant=` pattern. Sanity-check first: is there really no existing page this could embed in?
-An empty route hides design problems a populated one exposes.
-
-The floating bottom bar is identical in both sub-shapes.
+- **Sub-shape A (preferred) — inside an existing page:** render variants on the existing route gated by `?variant=`, keeping real header, sidebar, data fetching, params, and auth above the switcher.
+  Also covers new sections/cards/steps that belong in an existing page.
+- **Sub-shape B (last resort) — throwaway route:** only when no host page exists.
+  Follow existing routing conventions and mark clearly as a prototype.
 
 ## Process
 
-### 1. State the question and pick N
-
-Default to **3 variants**; more than 5 stops being radically different and becomes noise — cap there.
-Record the variants and host route in the task card; do not add a planning comment to the code.
-
-### 2. Generate radically different variants
-
-Hold each to the page's purpose and the data it has access to, and to the project's component/styling system (Tailwind, shadcn, MUI, plain CSS — whatever is there).
-Give each a clear exported name (`VariantA`, `VariantB`, `VariantC`).
-Variants must be **structurally different** — different layout, information hierarchy, primary affordance, not just different colours.
-Three slightly-tweaked card grids is wallpaper, not a prototype.
-If two drafts come out too similar, redo one with explicit "do not use a card grid" guidance.
-
-### 3. Wire them together
-
-A single switcher on the route reads `?variant=` and renders the matching variant plus the switcher.
-For sub-shape A keep all existing data fetching above the switcher; only the rendered subtree changes per variant.
-For sub-shape B the throwaway route mounts the same switcher.
-
-### 4. Build the floating switcher
-
-A small fixed bar at bottom-centre: left arrow (previous, wraps), variant label (current key plus exported name, e.g. `B — Sidebar layout`), right arrow (next, wraps).
-Behaviour:
-
-- Clicking an arrow updates the URL search param via the framework's router so the variant is shareable and reload-stable.
-- `←`/`→` keys also cycle, but do not intercept them when an `<input>`, `<textarea>`, or `[contenteditable]` is focused.
-- Visually distinct from the page (high-contrast pill, subtle shadow) so it is obviously not part of the design being evaluated.
-- Hidden in production builds — gate on `NODE_ENV !== 'production'` so a stray merge cannot ship the bar.
-
-Put the switcher in one shared component so both sub-shapes reuse it.
-
-### 5. Hand it over
-
-Surface the URL and the `?variant=` keys.
-The interesting feedback is usually "I want the header from B with the sidebar from C" — that is the actual design they want.
-
-### 6. Capture the answer and clean up
-
-Once a variant wins, record which and why in the task record.
-Then, for sub-shape A delete the losing variants and the switcher and fold the winner into the page;
-for sub-shape B promote the winner to a real route and delete the throwaway route and switcher.
-Do not leave variant components or the switcher lying around.
-
-## Anti-patterns
-
-- **Variants that differ only in colour or copy** — a tweak, not a prototype. Real variants disagree about structure.
-- **Sharing too much between variants** — a shared `<Header>` is fine; a shared `<Layout>` defeats the point.
-- **Wiring variants to real mutations** — read-only prototypes are fine; point mutations at a stub.
-- **Retaining prototype code without absorption checks** — apply maintained-code quality and `~/AGENTS.md` §3's test-value rule before retaining the winner.
+1. **Pick N & record:** default **3** variants (cap **5**). Record variants and host route in the task card (no planning comment in code).
+2. **Structurally distinct variants:** name `VariantA`, `VariantB`, `VariantC` using the repo's styling/component system and real page data.
+   Vary layout, hierarchy, and primary affordance — not just colors, copy, or slightly tweaked card grids (redo if two look similar;
+   share `<Header>`, not `<Layout>`). Stub mutations.
+3. **Wire switcher:** read `?variant=` and mount matching variant plus one shared floating switcher component (data fetching stays above switcher in sub-shape A).
+4. **Floating switcher (bottom-centre fixed pill, high contrast, subtle shadow):**
+   - previous arrow (wraps), current key + exported name (e.g. `B — Sidebar layout`), next arrow (wraps)
+   - updates `?variant=` via framework router (shareable, reload-stable)
+   - `←`/`→` cycle when focus is NOT in `<input>`, `<textarea>`, or `[contenteditable]`
+   - gated on `NODE_ENV !== 'production'` so it cannot ship
+5. **Hand over & clean up:** share the URL and `?variant=` keys.
+   Once a winner is chosen, record which and why in the task record, fold/promote the winner meeting maintained-code quality and `~/AGENTS.md` §3 test rules, and delete losing variants, throwaway route, and switcher.

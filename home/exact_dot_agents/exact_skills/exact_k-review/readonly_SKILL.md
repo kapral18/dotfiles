@@ -1,18 +1,16 @@
 ---
 name: k-review
-description: "Use to review local changes, a PR, review threads (PR fixes), or a plan, and for independent verify rounds (two fresh reviewers and a fix loop, repeated until a whole-scope round is clean; a cause that returns twice or a mechanism that churns again after its replacement parks it for the user)."
+description: "Use to review local changes, a PR, review threads (PR fixes), or a plan, and for Verify rounds (two fresh reviewers + fix loop until a whole-scope round is clean)."
 ---
 
 # Review
 
-Before any mode, load `~/.agents/skills/k-review/references/adversarial_stance.md` for the mandatory engineering-review stance.
-Pick one review target and report anchored findings.
-Load `~/.agents/skills/k-review/references/authorship.md` once before any mode; it decides whether you may edit.
+Load `~/.agents/skills/k-review/references/adversarial_stance.md` and `~/.agents/skills/k-review/references/authorship.md` (write authority) once before any mode.
 
 ## Modes
 
-Pick exactly one target mode below. Verify adds the independent review and fix-loop workflow to that target.
-If intent stays ambiguous after Disambiguation, pick the likeliest target and say which.
+Pick one target mode; Verify adds the independent review and fix loop to it.
+If still ambiguous after Disambiguation, pick the likeliest target and state it. When already in a mode, "continue" or "next" stays in it.
 
 | Mode          | Use when                                                        | Open                                                    |
 | ------------- | --------------------------------------------------------------- | ------------------------------------------------------- |
@@ -21,112 +19,84 @@ If intent stays ambiguous after Disambiguation, pick the likeliest target and sa
 | PR fix        | address reviewer comments, reply to or resolve threads          | `~/.agents/skills/k-review/references/pr_fix.md`        |
 | Plan review   | a plan, design doc, RFC, issue body, or pasted text             | `~/.agents/skills/k-review/references/plan_review.md`   |
 
-A review that `~/AGENTS.md` §3 step 5 requires always uses Verify mode.
-Otherwise, a small, self-authored, local-only change with no risk trigger goes to `k-light-review` unless the user asked for a full review.
-Risk triggers: PR context, a change on the `~/AGENTS.md` §3 step 5 list, deletion or replacement, stateful or workflow behavior,
-or a needed base/runtime investigation.
-
-If the conversation is already in a mode, "continue" or "next" stays in it.
+A `~/AGENTS.md` §3 step 5 review always uses Verify mode.
+Otherwise, route a small, self-authored, local-only change with no risk trigger (PR context, §3 step 5 list, deletion/replacement, stateful/workflow behavior, or needed base/runtime investigation) to `k-light-review` unless full review was requested.
 
 ## PR detection
 
-When the user mentions or implies a PR:
-
 1. Run `gh auth status` once.
-2. `,gh-prw --number` gives the current branch's PR; `,gh-prw --number <n|url|branch|sha>` resolves a specific one.
-3. If that fails, use the `k-github` Targeting fallbacks: `gh pr view [--repo OWNER/REPO] <n>`, `gh pr view`, `gh pr view <branch> --repo <owner>/<repo>`, `gh issue view <n>`.
+2. Run `,gh-prw --number` (or `,gh-prw --number <n|url|branch|sha>`).
+3. Fallback (`k-github` Targeting): `gh pr view [--repo OWNER/REPO] <n>`, `gh pr view`, `gh pr view <branch> --repo <owner>/<repo>`, `gh issue view <n>`.
 4. Ask for the URL or number only after these fail.
 
-Never review someone else's draft PR unless the user explicitly asks. Say: "This PR is a draft — skipping review unless you explicitly ask."
-An explicitly requested draft review uses the same depth as a ready PR.
+Never review someone else's draft PR unless explicitly asked; say: "This PR is a draft — skipping review unless you explicitly ask."
+An explicitly requested draft review uses full depth.
 
 ## Disambiguation
 
-- A document, issue body, or pasted text: plan review.
-- Outside a git repo with no PR named: plan review of what the user gave you.
+- Document, issue body, pasted text, or outside a git repo with no PR: plan review.
 - Inside a git repo, run `git status --porcelain=v1 -b` and `,gh-prw --number`:
-  - local changes exist (with or without a PR): local changes mode; mention the PR so the user can switch.
+  - local changes exist (with or without a PR): local changes mode; mention the PR.
   - only a PR: PR review.
   - neither: local changes mode on the branch delta.
 
 ## How to review (every mode)
 
-- Read full changed files plus their callers and consumers, never hunks alone.
-  Compare with base: `~/.agents/skills/k-review/references/shared_rules.md` Base-Branch Context Gate.
-- Judge with `~/.agents/skills/k-review/references/judging_core.md`.
-  Load the extra lens files only when `judging_core.md` names their trigger.
-- De-slop the change: load `~/.agents/skills/k-code-quality/SKILL.md` and apply its De-slop section; for duplication, name both locations.
-- Also check for one contract expressed inconsistently in two places, and for gaps (missing consumers, docs, generated outputs, tests).
-- Reuse checks already run on this snapshot; do not rerun them. Run a check only when a finding depends on it.
-- Treat every finding as a hypothesis until a source read, repro, or failing check supports it. Drop unsupported findings.
-  Keep a material unverified one under `Open:` with the missing observation.
-- Merge findings with the same cause.
-  Do not invent cleanup findings outside the change; for a change you may edit, also report defects in its impact (`~/AGENTS.md` §3 step 1),
-  collecting its impact list with `k-behavior-map` (before a change) when none exists.
+- Read full changed files, callers, and consumers, never hunks alone.
+  Apply Base-Branch Context Gate in `~/.agents/skills/k-review/references/shared_rules.md`.
+- Judge with `~/.agents/skills/k-review/references/judging_core.md`; load extra lens files only when its trigger matches.
+- De-slop via `~/.agents/skills/k-code-quality/SKILL.md` (name both locations for duplication).
+  Check inconsistent copies of one contract and missing consumers, docs, generated outputs, or tests.
+- Reuse checks already run on this snapshot; run a check only when a finding depends on it.
+- Drop unsupported hypotheses; keep a material unverified finding under `Open:` with the missing observation.
+- Merge findings sharing one cause.
+  Never invent cleanup outside the change; within write scope, also report defects in the change's impact (`~/AGENTS.md` §3 step 1), collecting the impact list via `k-behavior-map` if absent.
 
-Each finding: `[critical|high|medium|low] file:line — trigger → consequence — evidence — smallest fix`.
+Format: `[critical|high|medium|low] file:line — trigger → consequence — evidence — smallest fix`.
 
 ## Reviewer launch
 
-Use this procedure for both full reviews and fix-diff reviews:
+Applies to both full and fix-diff reviews:
 
-- Claude Code: launch the `k-agent-reviewer` profile with `run_in_background: false`.
-  Put a round's reviewer calls in one message: they run in parallel, and the turn waits for their results.
-- Pi, OMP: launch the `k-agent-reviewer` profile.
-- Codex: read `~/.agents/skills/k-review/references/reviewer_prompt.md`.
-  Call native `spawn_agent` with `fork_turns: "none"` for each reviewer; its default copies the author's conversation.
-  Put the shared reviewer prompt and review packet in `message`. Keep the parent's model and reasoning effort.
+- Claude Code: `k-agent-reviewer` with `run_in_background: false`; place a round's calls in one message so they run in parallel and the turn waits.
+- Pi, OMP: `k-agent-reviewer`.
+- Codex: read `~/.agents/skills/k-review/references/reviewer_prompt.md`, call native `spawn_agent` with `fork_turns: "none"` (default copies author conversation), put the shared prompt and packet in `message`, and keep the parent's model and reasoning effort.
 - Without a reviewer profile or fresh native agent support, review inline once and report the lack of independent review.
 
 ## Verify mode (independent review rounds, fix loop until clean)
 
-Use when `~/AGENTS.md` §3 step 5 requires a review of a finished change, or when the user asks for an independent, fresh, or second-opinion review, or to verify or de-slop a change.
+Use when `~/AGENTS.md` §3 step 5 requires it, or when the user asks for an independent/fresh/second-opinion review, verification, or de-slop.
+Run two-reviewer rounds without asking until `~/.agents/skills/k-review/references/review_fixes.md` says to stop.
 
-1. Fix the scope. For a §3 step 5 review, use the task-start working-tree state, not only its starting commit.
-   After `continue <topic>`, take it from the handoff note's State; if the note lacks it, use this session's start and say so.
-   Exclude pre-existing hunks and untracked files unless the user included them;
-   use saved originals or edit records to separate them, never guesses.
-   Include the task's behavior-map entry ids (`,behavior-map show <id>`) and memory writes; otherwise, review the change the user named.
-   For a change within write scope (`authorship.md`), include the change's impact as `~/AGENTS.md` §3 step 1 defines it.
-   Add the user's request in their words, the intent in one line, the checks already run with their results, and your `Assumptions:`.
-   Use the task's intent card; when a requested review has none, write one for that review's request and scope.
-   Before each round, run `,task review --round-start [--session <id>] <scoped-paths...>` and save its JSON with the review packet.
-   It checkpoints acceptance (not a verdict), starts the round timer, and for a later §3 step 5 review in the same task emits the unified diff against the saved Verify baseline (respecting `.k-review-deleted.txt` and diffing unbaselined files against `HEAD` or `/dev/null`; if `baseline_missing` is true, review the whole task change from its starting commit and say so).
-   If acceptance changed, inspect the difference and rerun with `--reason "<user change or source evidence>"`;
-   the first snapshot stays intact and the revision is explicit. Cite criteria as version/ID.
-2. Launch two fresh reviewers in parallel using Reviewer launch above.
-   Pass both the same scope, change's impact (if any; a narrowed round gets none), request, acceptance snapshot, intent, check results, assumptions, and `Open:` items.
-   Assign one completion claims and the other regressions and scope.
-   Either MUST report any supported defect in the assigned scope or authorized impact; the focuses never partition what they may find.
-   Put previous findings and dispositions in a separate history file, not the initial packet.
-   Give its path: each reviewer assesses source first, then reads and reconciles history before returning, within the same invocation.
-   Keep stable finding IDs, original triggers, resolution reasons and evidence in that history;
-   later two-reviewer rounds and verify-again runs reconcile every finding fixed, rejected, or proposed so far.
-   Tell the reviewers of a narrowed later round (`review_fixes.md` step 7) that it is narrowed and which files it covers.
-3. Merge criterion/fix results and findings.
-   Record round completion with `,task review --round-end <supported-finding-count> [--session <id>]` when both reviewers return (including `0` on a clean Round 1).
-   Require evidence for each applicable criterion and claimed fix.
-   Grouped results must name every covered ID and verify every original trigger;
-   an omitted or materially unverified result cannot clear that behavior.
-   Check each finding against source yourself. Reject unsupported ones with a one-line reason.
-   Criteria constrain scope expansion, not defect discovery: accept new supported defects in scope or impact in every round, including regressions introduced by fixes.
-   New behavior outside it stays a proposal.
-4. Apply supported findings within write scope using `~/.agents/skills/k-review/references/review_fixes.md`.
-   Its Fix procedure (the Verify-mode steps) owns scratch copies, checks, fix-diff reviews, further two-reviewer rounds, and stopping rules.
-5. Save the post-Verify baseline with `,task review --save-baseline [--session <id>] [--blocked-review <path>]... <scoped-paths...>`, even when nothing was fixed.
-   It copies reviewed files into the card's `/tmp` Verify baseline, records deleted reviewed paths in `.k-review-deleted.txt`, and for any `--blocked-review` path (`review_fixes.md` step 8) restores the pre-fix copy from the earliest unreviewed fix round (or omits a file that round created) so the next review still covers the fix.
-   Retain that baseline only while a remaining review or agreed handoff needs it;
-   run `,task review --clean [--session <id>]` under `k-cleanup` as soon as that need ends.
-   An agreed handoff records the `baseline_dir` path printed by `--save-baseline`.
-6. Report the review scope, the count of fixed findings, rejected findings with one-line reasons, `Open:` items with their blockers, `Proposed:` items (`~/AGENTS.md` §3 step 8), a `Decision needed:` for each parked cause or mechanism (`review_fixes.md` step 6), and the rounds trend (`review_fixes.md` step 8).
-
-Run two-reviewer rounds without asking until `review_fixes.md` says to stop.
+1. **Fix scope.**
+   For §3 step 5, start from task-start working-tree state (after `continue <topic>`, from the handoff note's State, else this session's start and note it).
+   Exclude pre-existing hunks/untracked files using saved originals or edit records, never guesses.
+   Include the task's behavior-map IDs (`,behavior-map show <id>`) and memory writes.
+   Within write scope, include authorized impact (`~/AGENTS.md` §3 step 1).
+   Include the user's verbatim request, one-line intent, completed check results, and `Assumptions:`.
+   Use the task's intent card (create one if missing).
+   Run `,task review --round-start [--session <id>] <scoped-paths...>` and save its JSON with the packet (handles versioned acceptance, round timer, and unified diff vs saved Verify baseline / `.k-review-deleted.txt`; if `baseline_missing` is true, review the whole task change from starting commit and say so).
+   If acceptance changed, rerun with `--reason "<user change or source evidence>"`; cite criteria as `version/ID`.
+2. **Launch two fresh reviewers in parallel** (Reviewer launch above) with identical scope, impact (none on a narrowed round), request, acceptance snapshot, intent, check results, assumptions, and `Open:` items.
+   Assign one **completion claims** and one **regressions and scope**.
+   Either MUST report any supported defect in scope or authorized impact; focuses never partition reportable defects.
+   Put prior findings and dispositions (stable IDs, original triggers, reasons, evidence) in a separate history file;
+   reviewers assess source first, then reconcile every fixed/rejected/proposed finding before returning.
+   Mark narrowed rounds (`~/.agents/skills/k-review/references/review_fixes.md` step 7) and their covered files explicitly.
+3. **Merge results.**
+   Run `,task review --round-end <supported-finding-count> [--session <id>]` once both return (including `0` on a clean Round 1).
+   Require evidence per criterion and claimed fix; grouped results must name every covered ID and verify every original trigger (omitted/unverified cannot clear).
+   Verify every finding against source yourself; reject unsupported ones with a one-line reason.
+   Criteria constrain scope expansion, not defect discovery: accept new supported defects in scope/impact every round (including fix regressions); new behavior outside stays `Proposed:`.
+4. **Fix** supported findings within write scope via `~/.agents/skills/k-review/references/review_fixes.md` (owns scratch copies, checks, fix-diff reviews, later rounds, and stopping rules).
+5. **Save baseline** with `,task review --save-baseline [--session <id>] [--blocked-review <path>]... <scoped-paths...>`, even when nothing was fixed (`--blocked-review` restores pre-fix copy from the earliest unreviewed fix round).
+   Run `,task review --clean [--session <id>]` under `k-cleanup` as soon as no remaining review or agreed handoff needs it;
+   agreed handoffs record the printed `baseline_dir`.
+6. **Report** review scope, fixed count, rejected findings with one-line reasons, `Open:` with blockers, `Proposed:` (`~/AGENTS.md` §3 step 8), `Decision needed:` for each parked cause/mechanism (`~/.agents/skills/k-review/references/review_fixes.md` step 6), and the `Rounds:` trend (`~/.agents/skills/k-review/references/review_fixes.md` step 8).
 
 ## Posting
 
 Review is read-only toward GitHub.
-Before drafting public-ready comments or a verdict, load `~/.agents/skills/k-review/references/review_delivery.md`.
-Post only when the user asks, through the `k-github` skill, under `~/AGENTS.md` §5 approval rules.
-
-Load `k-github` earlier only for read-only targeting and context intake.
-Label, release-note, and version classification run only when the user asks for labels or a PR body.
+Load `~/.agents/skills/k-review/references/review_delivery.md` before drafting public-ready comments or a verdict.
+Post only when asked, via `k-github`, under `~/AGENTS.md` §5.
+Load `k-github` earlier only for read-only targeting/intake; classify labels, release notes, or versions only when asked.

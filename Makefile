@@ -12,13 +12,13 @@ lint: ## Check formatting and lint (no writes)
 	bin/fmt --check
 	ruff check --select I scripts/ home/exact_lib/
 
-verify-templates: ## Render every chezmoi template to catch breakage before apply
+verify-templates: ## Render chezmoi templates and verify brewfile partial assembly
 	python3 scripts/verify_templates.py
 
-verify-bin-surface: ## Check ~/bin completions and command-library ownership
+verify-bin-surface: ## Check ~/bin completions, library ownership, and repo scripts/ isolation
 	python3 scripts/verify_bin_surface.py
 
-verify-agent-file-sizes: ## Check agent skill/hook markdown stays under the 20KB view limit
+verify-agent-file-sizes: ## Check agent markdown view-size limit and skill layout/frontmatter/links
 	python3 scripts/verify_agent_file_sizes.py
 
 test: ## Run the full Python unit test suite (file-sharded via scripts/test_runner.py)

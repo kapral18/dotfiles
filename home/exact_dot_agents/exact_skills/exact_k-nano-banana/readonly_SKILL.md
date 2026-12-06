@@ -4,72 +4,34 @@ description: "Use only when the user names Nano Banana, ,nano-banana, Gemini/Goo
 tool_version: ",nano-banana 2.0.0"
 ---
 
-# Nano Banana (cloud generate and edit)
+# Nano Banana
 
-Wraps the `,nano-banana` CLI (`~/bin/,nano-banana` → `~/lib/,nano-banana/main.py`).
-One prompt in, one raster file out, through Antigravity's image tool (Nano Banana) in one headless `agy -p` turn.
-It runs on the user's `agy` Google sign-in, so their Google AI plan pays; no API key exists.
-Every prompt and `-i` input is uploaded to Google. That is the point of this tool.
+Cloud raster generate/edit via `,nano-banana` (`~/bin/,nano-banana` → `~/lib/,nano-banana/main.py`) in one headless `agy -p` turn using the user's Google sign-in (no API key).
+Every prompt and `-i` image is uploaded to Google.
 
-This named image lane is not the raster default. Load it only for the explicit this-turn names checked in First actions, step 1.
+## Boundaries
 
-Do not use:
+- **Explicit trigger required:** confirm THIS turn named Nano Banana, `,nano-banana`, Gemini image, Google image gen/edit, or `gemini-*-image`.
+  Otherwise stop without calling the CLI.
+- **Not for:** unnamed image/edit requests, SVG/vector output (raster only; trace with `vtracer`/`potrace` or emit SVG via text model), video input, or photos that must stay local.
 
-- unnamed image, icon, sticker, illustration, or edit requests: do not load this skill.
-- SVG / vector output: the tool returns raster bitmaps only.
-- photos that must not leave the machine: this CLI is cloud-only; stop and use the on-device editor instead.
+## Usage
 
-## First actions
+Run `,nano-banana "<prompt>"` (allow up to 10 min; typical 40–60 s).
+Flags (match completion): `-o/--output`, `-i/--input` (repeatable local image), `-a/--aspect-ratio`, `-s/--size`, `--version`, `-h/--help`.
 
-1. Confirm this turn named Nano Banana, `,nano-banana`, Gemini image, Google image gen/edit, or a `gemini-*-image` model.
-   If it did not, stop without calling the CLI.
-2. Classify the request: generate, edit, compose, inpaint, or style.
-3. Quote the prompt. Set `-o` or `cd` first. Allow up to 10 minutes; a run usually takes 40–60 s.
-4. Done when the CLI printed a path and that file exists.
+- **Edit / style / iterate:** pass `-i <image>` with the delta instruction.
+- **Semantic inpaint:** `-i` plus `"change only X to Y; keep the rest unchanged"` (no mask file).
+- **Compose:** repeat `-i` and name each image's role in the prompt.
+- Done when stdout prints a path and that file exists.
 
-## Command
+## Verified behavior & limits
 
-```bash
-,nano-banana "PROMPT"                                      # generate
-,nano-banana "PROMPT" -o path/out.jpg
-,nano-banana "PROMPT" -a 16:9 -s 2K
-,nano-banana "make the sky sunset" -i photo.png            # edit
-,nano-banana "change only the blue sofa to brown leather" -i room.png   # semantic inpaint
-,nano-banana "put the logo on the shirt" -i person.png -i logo.png
-```
-
-Flags: `-o/--output`, `-i/--input` (repeatable local image), `-a/--aspect-ratio`, `-s/--size`, `--version`, `-h/--help`.
-
-## Request classes
-
-| Class            | How                                                                    |
-| ---------------- | ---------------------------------------------------------------------- |
-| Generate         | prompt only.                                                           |
-| Edit             | `-i` the photo plus an instruction ("make the sky sunset").            |
-| Semantic inpaint | `-i` plus "change only X to Y; keep the rest unchanged". No mask file. |
-| Compose / try-on | repeat `-i` and name each image's role in the prompt.                  |
-| Style transfer   | `-i` plus the target medium ("watercolor").                            |
-| Iterate          | pass the previous output as `-i` and describe the delta.               |
-
-## Behavior (verified)
-
-- **Output location:** no `-o` → current directory, prompt slug (max 50 chars) plus the image's own extension.
-- **Stdout = the path.** Nothing else, so `img=$(,nano-banana "a red fox")`.
-- **Format is the tool's.** It currently returns 1024×1024 JPEG. `-o foo.png` still writes JPEG bytes into that name.
-  Convert with `magick` for a real PNG.
-- **`-a` / `-s` are requests in the prompt,** not API parameters; the agent may not honor them exactly.
-- **Inputs:** png/jpeg/webp/heic/heif, converted to PNG with EXIF/GPS stripped (`magick -auto-orient -strip`) in a temporary agent workspace.
-- **History:** each run stays in Antigravity's history like any other `agy` conversation, including its image under `~/.gemini/antigravity-cli/brain/<conversation_id>/`.
-- **Model:** fixed by Antigravity; there is no model flag.
-
-## Limitations
-
-- Raster only. For vectors: generate then trace (`vtracer`/`potrace`), or emit SVG from a text model.
-- One output image per invocation. No video input.
-- Needs `agy` signed in once interactively (`agy`); headless runs reuse that login.
-
-## Troubleshooting
-
-- `ERROR: agy produced no image (status=…)`: the agent replied without generating (refusal or a misread prompt). Rephrase the prompt.
-- `ERROR: agy failed`: usually not signed in. Run `agy` once and sign in.
-- Errors exit non-zero with `ERROR:` and write no file.
+- **Stdout = path only** (usable as `img=$(,nano-banana "...")`).
+  No `-o` writes to cwd using a prompt slug (max 50 chars) + image extension.
+- **Format:** currently returns one 1024×1024 JPEG; `-o foo.png` still writes JPEG bytes (convert with `magick` for real PNG).
+- **`-a` / `-s` are prompt hints**, not hard API parameters. No model flag exists (fixed by Antigravity).
+- **Inputs:** png/jpeg/webp/heic/heif; converted to PNG with EXIF/GPS stripped (`magick -auto-orient -strip`) in a temp workspace.
+- **History:** runs persist in Antigravity history (`~/.gemini/antigravity-cli/brain/<conversation_id>/`).
+- **Errors** exit non-zero with `ERROR:` and write no file: `no image` → rephrase prompt;
+  `agy failed` → run `agy` interactively once to sign in.

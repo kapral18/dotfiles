@@ -2,5 +2,38 @@
 # Hardened launcher for Ataraxy sem (homebrew-core `sem-cli`, link: false).
 # No telemetry recording, no background GitHub update check, no cloud/network:
 # Homebrew owns upgrades; ~/.sem/telemetry.json is chezmoi-managed (mode off).
+deny() {
+  printf ',sem: "%s" is disabled in this dotfiles setup (%s).\n' "$1" "$2" >&2
+  exit 2
+}
+
+case "${1:-}" in
+setup | unsetup) deny "$1" "writes git diff wrapper invoking bare sem" ;;
+mcp | hook) deny "$1" "CLI returns JSON and dotfiles hooks own context" ;;
+login) deny "$1" "cloud/network disabled" ;;
+update) deny "$1" "Homebrew owns sem-cli upgrades" ;;
+telemetry)
+  case "${2:-}" in
+  on | local) deny "telemetry $2" "chezmoi manages ~/.sem/telemetry.json (mode off)" ;;
+  esac
+  ;;
+cloud)
+  case "${2:-}" in
+  enable | share | login) deny "cloud $2" "cloud/network disabled" ;;
+  esac
+  ;;
+config)
+  case "${2:-}" in
+  setup | unsetup) deny "config $2" "writes git diff wrapper invoking bare sem" ;;
+  update) deny "config update" "Homebrew owns sem-cli upgrades" ;;
+  telemetry)
+    case "${3:-}" in
+    on | local) deny "config telemetry $3" "chezmoi manages ~/.sem/telemetry.json (mode off)" ;;
+    esac
+    ;;
+  esac
+  ;;
+esac
+
 export DO_NOT_TRACK=1 SEM_NO_TELEMETRY=1 SEM_NO_UPDATE_CHECK=1 SEM_NO_NETWORK=1
 exec "$(brew --prefix sem-cli)/bin/sem" "$@"

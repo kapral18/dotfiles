@@ -1,34 +1,17 @@
 # Technical documentation
 
-Use for human-facing procedures, API/CLI reference, and code examples in the requested scope.
-The README entry experience stays with `~/.agents/skills/k-readme/SKILL.md`; AI-facing instructions stay with `~/.agents/skills/k-writing-great-skills/SKILL.md`.
-Do not impose a tutorial structure on a reference page or add sections merely to satisfy this checklist.
+For human-facing procedures, API/CLI reference, and code examples (READMEs: `~/.agents/skills/k-readme/SKILL.md`; AI instructions:
+`~/.agents/skills/k-writing-great-skills/SKILL.md`).
+Do not force tutorial structure onto a reference page or add sections merely for checklist coverage.
 
-## Reader can complete the task
+- **Prerequisites & order:** state version, platform, cwd, dependencies, and permissions before commands that need them;
+  put destructive warnings ahead of the command.
+  Order steps by dependency, make optional branches explicit, and link shared setup instead of copying it.
+- **Outcomes & recovery:** give an observable completion signal and separate illustrative responses from captured output (do not make variable IDs/timestamps look guaranteed).
+  Document failure recovery and whether work was saved; never prescribe blind retries when a repeat could duplicate an already-applied effect.
+- **Examples & contracts:** keep snippets consistent with the documented version/platform, include or link required imports/setup, and mark excerpts/pseudocode.
+  Separate copyable commands from prompts/output, explain placeholders, quote shell args, and never use plausible prod IDs or real credentials.
+  Verify flags, fields, paths, defaults, units, `null`/empty/absent distinctions, and errors against source without turning internals into public guarantees.
+  Edit the authoritative source for generated docs.
 
-- Establish the starting state: required version, platform, working directory, dependencies, and permissions that actually affect the procedure.
-  Put consequential prerequisites and destructive effects before the command that needs them.
-- Order steps by dependency. Make optional branches explicit and give readers enough context to choose one.
-  Link shared setup instead of copying it into several examples that can drift.
-- Give an observable completion condition and explain material output.
-  Distinguish an illustrative response from captured output; variable IDs, timestamps, or ordering must not look like exact guarantees.
-- Describe a supported recovery for the documented failure, including whether work was saved.
-  Do not prescribe retries when the operation might already have succeeded and repeating it could duplicate an effect.
-
-## Examples and contracts
-
-- Keep code and commands internally consistent with the documented version and platform.
-  Include necessary imports/setup or link their location; mark excerpts and pseudocode as such.
-- Separate copyable commands from prompts and output. Explain placeholders and quote arguments for the stated shell.
-  Do not use a plausible production identifier or embedded credential as sample configuration.
-- Verify flags, field names, paths, and linked symbols against the actual interface.
-  Describe defaults, units, absent/null/empty distinctions, and error behavior when they affect use and are established by source.
-  Do not turn implementation details into public guarantees.
-- Keep examples, prose, and reference tables consistent.
-  For generated reference pages, change the authoritative input rather than a generated copy.
-
-Finish by tracing the example from its prerequisites to its result against the source.
-Follow the SOP for execution; a documentation task does not authorize running a destructive or external example.
-Distinguish source-checked examples from ones actually executed.
-
-Sources: [Google procedure guidance](https://developers.google.com/style/procedures) and [code samples](https://developers.google.com/style/code-samples).
+Trace examples end-to-end against source; distinguish source-checked examples from executed ones (doc tasks never authorize running destructive/external commands). Refs: [Google procedures](https://developers.google.com/style/procedures), [code samples](https://developers.google.com/style/code-samples).

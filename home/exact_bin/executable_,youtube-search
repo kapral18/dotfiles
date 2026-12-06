@@ -16,7 +16,7 @@ SEARCH_VID() {
   local query="$1"
   local flags="$2"
   [[ -z "$query" ]] && return
-  python3 "$HOME/.local/share/chezmoi/scripts/yt_search.py" "$query --flags $flags"
+  python3 "$HOME/lib/,youtube-search/yt_search.py" "$query --flags $flags"
 }
 
 RENDER_VID_INFO() {

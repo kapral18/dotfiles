@@ -8,6 +8,7 @@ import subprocess
 import unittest
 
 from _test_support import REPO
+from verify_agent_file_sizes import NON_DEPLOYED_LEAF_PREFIXES, chezmoi_target_paths
 
 
 def bun_yaml(path):
@@ -29,8 +30,16 @@ class TestOmpMigration(unittest.TestCase):
 
         self.assertTrue((agent_dir / "readonly_APPEND_SYSTEM.md").is_file())
         self.assertTrue((agent_dir / "readonly_RULES.md").is_file())
-        self.assertFalse((agent_dir / "readonly_SYSTEM.md").exists())
-        self.assertFalse((agent_dir / "SYSTEM.md").exists())
+        entries = [
+            path
+            for path in sorted(agent_dir.iterdir())
+            if (not path.is_dir() or path.is_symlink()) and not path.name.startswith(NON_DEPLOYED_LEAF_PREFIXES)
+        ]
+        targets, err = chezmoi_target_paths(agent_dir, entries)
+        self.assertIsNone(err)
+        assert targets is not None
+        offenders = [path.name for path, target in zip(entries, targets) if target == "SYSTEM.md"]
+        self.assertEqual(offenders, [])
 
     def test_watchdog_replaces_default_advisor_with_final_answer_gate(self):
         path = REPO / "home/dot_omp/private_agent/readonly_WATCHDOG.yml"

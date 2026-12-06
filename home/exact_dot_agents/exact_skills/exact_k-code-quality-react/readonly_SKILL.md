@@ -5,36 +5,15 @@ description: "Use when editing, reviewing, or refactoring React/JSX/TSX componen
 
 # React Code Quality
 
-Use this for React-specific implementation guidance.
-The `~/.agents/skills/k-code-quality/SKILL.md` skill still applies unless local project rules are stricter.
+Extends `~/.agents/skills/k-code-quality/SKILL.md` unless local rules are stricter.
+When markup, styling, or accessibility semantics change, also load `~/.agents/skills/k-code-quality-web/SKILL.md` (reuse if already loaded in this invocation).
 
-## Component Structure
-
-- Prefer hooks and composition over class components or inheritance.
-- Keep component props explicit and typed.
-- Split a component only when it reduces real complexity or matches an existing local pattern.
-- Do not add configurability, callbacks, context, memoization, or state just because it might be useful later.
-
-## Hooks And State
-
-- Keep hooks unconditional and ordered.
-- Prefer derived values over duplicated state.
-- Use effects for synchronization with external systems, not for derivable render state.
-- Keep effect dependencies honest; do not silence dependency rules without a verified local reason.
-- Treat loading, empty, error, and disabled states as user-visible behavior that needs verification when touched.
-
-## Secondary Skill Escalation
-
-Do not load secondary skills until read/diff evidence proves the surface is in scope.
-
-- If markup, styling, or accessibility semantics change, load `~/.agents/skills/k-code-quality-web/SKILL.md` unless its full text is already loaded for this active invocation.
-  Reuse that load through reciprocal references; read fresh on a new invocation or after its text changes or is pruned.
-
-## UI Behavior
-
-- Preserve keyboard and focus behavior when changing interactive components.
-- In tables, lists, and collections, derive presentation, sort keys, and filters from the same canonical attribute value;
-  make display formatting and comparison rules explicit.
-- Verify user-visible behavior with a unit render test or from the component contract when the change affects interaction or layout;
-  an interactive browser session is a live check (`~/AGENTS.md` §3 step 4).
-  Choose durable tests by `~/AGENTS.md` §3's test-value rule; source verification does not itself require a new test.
+- **Components:** prefer hooks and composition over classes; keep props explicit and typed;
+  split only when it cuts real complexity or matches local convention; do not add speculative configurability, callbacks, context, memoization, or state.
+- **Hooks & state:** keep hooks unconditional/ordered; prefer derived values over duplicated state;
+  use effects strictly for synchronizing with external systems (not derivable render state);
+  keep effect deps honest unless a verified local reason justifies disabling the rule.
+- **UI behavior:** treat loading, empty, error, and disabled states as user-visible behavior; preserve keyboard/focus behavior;
+  derive table/list presentation, sort keys, and filters from the same canonical attribute value with explicit formatting/comparison rules.
+- **Verification:** check interaction/layout via component contract or durable unit render test (`~/AGENTS.md` §3 steps 3–4;
+  source verification alone does not require adding a test).

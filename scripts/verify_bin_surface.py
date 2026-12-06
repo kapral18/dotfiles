@@ -1,14 +1,27 @@
 #!/usr/bin/env python3
-"""Verify comma commands have Fish completions and no orphaned command libraries.
+"""Verify comma commands have Fish completions, owned libraries, and no repo scripts/ runtime deps.
 
 Usage: verify_bin_surface.py [REPO_ROOT]
 """
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+REPO_SCRIPTS_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])chezmoi/scripts/|\.chezmoi\.(?:workingTree|sourceDir)[^\n]*(?<![A-Za-z0-9_.-])scripts/"
+)
+PARENT_SCRIPTS_REF_RE = re.compile(r"\.\./scripts/")
+TEMPLATE_INCLUDE_SCRIPTS_RE = re.compile(r'\{\{-?\s*include\s+"\.\./scripts/[^"]+"\s*-?\}\}')
+# ,doctor inspects the live chezmoi checkout and guards this lookup with `[ -f "$helper" ] || return 1`.
+ALLOWED_PARENT_SCRIPTS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "home/exact_lib/exact_,doctor/main.sh": (
+        re.compile(r"\.\./scripts/managed_config_manifest\.py(?![A-Za-z0-9_./-])"),
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -105,6 +118,27 @@ def check_bin_surface(repo_root: Path) -> list[str]:
                 f",{library.name}: command library {library.source.relative_to(repo_root)} "
                 "has no matching command or explicit launcher reference"
             )
+
+    for rel_dir in ("home/exact_bin", "home/exact_lib"):
+        base = repo_root / rel_dir
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.is_symlink():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            rel = path.relative_to(repo_root).as_posix()
+            parent_text = TEMPLATE_INCLUDE_SCRIPTS_RE.sub("", text) if path.name.endswith(".tmpl") else text
+            for allowed in ALLOWED_PARENT_SCRIPTS.get(rel, ()):
+                parent_text = allowed.sub("", parent_text)
+            if REPO_SCRIPTS_REF_RE.search(text) or PARENT_SCRIPTS_REF_RE.search(parent_text):
+                failures.append(
+                    f"{rel}: deployed file references repo-only scripts/ path; "
+                    "move helper under home/exact_lib/ or inline via chezmoi template include"
+                )
 
     return failures
 

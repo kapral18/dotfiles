@@ -1,28 +1,16 @@
 # Case Selection
 
-Apply the minimum sufficient test protection rule in `~/.agents/skills/k-code-quality-tests/SKILL.md` before choosing cases.
-Do not derive a test list from the implementation's branches, fields or error variants.
+Extends `~/.agents/skills/k-code-quality-tests/SKILL.md`. Do NOT derive cases from implementation branches, fields, or error variants.
 
-## Include only protection worth its maintenance cost
+- **Include (only when distinct protection earns maintenance):**
+  - Material new/changed public behavior and concrete failure paths with independent expected results.
+  - Nearest contrasting input or preserved behavior only when the same defect could break it and existing tests miss it.
+  - A boundary, malformed input, or state sequence only when it distinguishes that concrete failure (combine related cases when clearer).
+- **Exclude:**
+  - Duplicate equivalence-partition inputs (e.g. expired by 5 vs 10 days) or collection-size variants (`1, 2, 3`) unless the contract/code distinguishes them.
+  - Unusual inputs (exotic Unicode, huge payloads) without a contract requirement or evidenced risk.
+  - `null`/`undefined`/`None` outside both the accepted-input contract and a concrete validation failure path.
+  - Duplicate oracles, private helpers lacking unique protection, or config/prose/spelling assertions.
+- **Isolate cause:** keep unrelated constraints satisfied; combine invalid constraints only when interaction or validation precedence is under test.
 
-- Intended new/changed material behavior and concrete material failure paths through public behavior, with independent expected results.
-  Include a case only when its distinct protection justifies its maintenance; a change alone does not require one.
-- The nearest contrasting input or preserved behavior only when the same defect could break it and existing protection is insufficient.
-- A boundary, malformed input or state sequence only when it distinguishes that concrete failure.
-  Combine related cases when it improves the behavioral test.
-
-## Exclude
-
-- More inputs from the same equivalence partition: one representative per condition unless the contract or code distinguishes them
-  (expired by 5 days and by 10 days exercise the same condition).
-- Collection-size variants (1, 2, 3 items) unless the contract or a concrete material failure distinguishes them.
-- Unusual inputs (exotic Unicode, huge payloads) without a contract requirement or evidenced material risk.
-- `null`/`undefined`/`None` arguments outside both the accepted-input contract and a concrete input-validation failure path.
-- Tests that duplicate an existing oracle, verify a private helper separately without unique material protection, or merely assert configuration/prose/implementation spelling.
-
-## Isolate the cause
-
-Isolate the intended failure by keeping unrelated constraints satisfied.
-Use multiple invalid constraints only when their interaction or validation precedence is the behavior being protected.
-
-Done when every retained case protects a distinct outcome worth its maintenance cost, with no redundant case; the set may be empty.
+Done when every retained case protects a distinct outcome worth its cost (empty set allowed).

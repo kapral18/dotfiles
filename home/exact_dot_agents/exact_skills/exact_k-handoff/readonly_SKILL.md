@@ -1,53 +1,35 @@
 ---
 name: k-handoff
-description: "Use when the user says handoff, save a handoff, continue, resume, or pick up <topic>, or switches harness mid-task; saves or resumes a task across sessions and harnesses with ,task handoff."
+description: "Use for handoff/continue/resume/pick up <topic> or mid-task harness switches via ,task handoff."
 ---
 
 # Handoff
 
-`,task handoff` stores one note per topic in `~/.local/share/agent-handoffs/<repo>/<topic>.md`, with the saving session's intent card beside it.
-Every harness reads the same files, and every worktree of a repo shares one namespace.
-Run `,task handoff --help` for handoff flags; full `,task` card, scope, finding, and Verify-baseline commands live in `~/.agents/skills/k-handoff/references/task-cli.md`.
+`,task handoff` stores one note per topic in `~/.local/share/agent-handoffs/<repo>/<topic>.md` beside the session's intent card, shared across harnesses and worktrees.
+Run `,task --help` and `,task handoff --help` for full CLI flags. Pass `--session <id>` only when a hook named it.
 
 ## Save ("handoff X")
 
-Write the note from what is verified in this session, then pipe it in:
+Use a lowercase slug (`auth-fix`), keep the note under 4 KB, and pipe it into `,task handoff save <topic>`.
+Omit goal, `Done when`, scope, and the last five corrections (already on the card;
+include **Goal** and verbatim corrections only when no card exists).
 
-```sh
-,task handoff save <topic> <<'NOTE'
-...
-NOTE
-```
+Required sections:
 
-Add `--session <id>` (to `save` and `resume`) when a hook named this session's id; otherwise leave it out.
-Use a lowercase topic slug (`auth-fix`, `ai-setup-rewrite`). Keep the note under 4 KB.
-The saved card already carries the goal, `Done when` items, scope, and the last five user corrections;
-do not repeat them.
-The note holds what the card does not:
+- **Approvals**: each active commit, push, or PR request (repo, branch, user's verbatim words) and opened PR (`owner/repo#number`), or `none`.
+- **Decisions**: settled decisions with reasons.
+- **State**: done items, unverified changes, last check command + result, starting commit, pre-existing changed paths (or backup location), and any `k-review` Verify baseline path.
+- **Remaining**: ordered work left, blockers, and user questions.
+- **Files**: key paths, one per line.
+- **Verify**: commands proving completion.
 
-- **Approvals**: each commit, push, or PR request still in force, with its repo, branch, and the user's words verbatim,
-  and each PR the task opened (`owner/repo#number`).
-  Write `none` when there is none.
-- **Decisions**: each settled decision with its reason.
-- **State**: what is done, what is changed but unverified, the last check result with its command,
-  the task's starting commit and the paths already changed when it started (or where their task-start copies are), and the path of any `k-review` Verify baseline.
-- **Remaining**: remaining work in order, plus blockers and questions for the user.
-- **Files**: the paths that matter, one per line.
-- **Verify**: the commands that prove the work is done.
-
-A session without a card also writes **Goal** (the user's request and success criteria, in their terms) and user corrections verbatim.
-
-Do not paste diffs, logs, or transcripts; point to paths instead.
-Do not include secrets or tokens.
-Mark anything not verified as `Unknown`; do not state guesses as facts.
+Point to paths instead of pasting diffs, logs, or transcripts. Defer secrets/verification to `~/AGENTS.md` §2 and §5.
 
 ## Continue ("continue X")
 
-1. Run `,task handoff resume <topic>`. It prints the note and makes the saved card this session's card.
-   If the topic is unknown, run `,task handoff list` (or `--all`) and ask which one.
-   If this session already has a card for other work, ask the user before `,task card clear`.
-2. Treat the note and card as a starting point, not as proof. Check the git state and files they name before you rely on them.
-3. A request under **Approvals** carries over to this session (`~/AGENTS.md` §5): a commit request for the same repo,
-   a push or PR request for the same repo and branch. Check the repo and branch before you rely on it.
-4. Continue the first remaining item. Do not redo work the card marks as checked unless the evidence contradicts it.
-5. Save an updated note when the user asks for a handoff again or the work changes direction.
+1. Run `,task handoff resume <topic>` (if unknown, run `,task handoff list [--all]` and ask;
+   if this session already holds another card, ask before `,task card clear`).
+2. Verify git state and named files before trusting the note or card.
+3. Active **Approvals** carry over per `~/AGENTS.md` §5; verify repo and branch match first.
+4. Resume the first remaining item; do not redo checked items unless evidence contradicts them.
+5. Save an updated note on another handoff request or direction change.

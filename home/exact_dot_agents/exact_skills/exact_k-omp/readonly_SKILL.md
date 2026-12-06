@@ -3,37 +3,13 @@ name: k-omp
 description: "Use in OMP to select native structured-read, code-intelligence, and agent tools."
 ---
 
-# Oh My Pi Runtime Adapter
+# OMP Runtime Adapter
 
-Use this skill only when the active harness is OMP.
-It realizes generic skill contracts with OMP-native tools; it does not change their workflow, evidence, or publication gates.
-Subagents: the native `scout` agent for broad read-only search, and `k-agent-reviewer` as `~/AGENTS.md` §3 steps 5–6 and §4 say.
+Apply ONLY in OMP; generic workflow, evidence, and publication gates stay unchanged.
+Use native `scout` and `k-agent-reviewer` per `~/AGENTS.md` §3–§4.
 
-## Browser boundary
-
-Use `k-playwriter` for all real-browser work in OMP, including existing-tab control and live overlays;
-use it instead of OMP's native `browser` tool for those flows.
-
-## Structured reads
-
-Use `read` before shell readers when its source kind applies:
-
-- source files: anchored ranges and `:raw` when verbatim content matters;
-- archives: `.tar`, `.tar.gz`, `.tgz`, and `.zip` members;
-- SQLite: `.sqlite`, `.sqlite3`, `.db`, and `.db3` in read-only mode;
-- documents: PDF, office files, EPUB, and RTF;
-- notebooks: editable cell text, or `:raw` for notebook JSON;
-- images and web URLs: inline inspection or reader-mode text, with `:raw` for original response content.
-
-When browser evidence is requested, `read` does not replace it for rendered UI or video/GIF frame inspection;
-nor does it replace live GitHub/API truth required before a mutation.
-
-## Code intelligence
-
-Use `lsp` for definitions, references, cross-file renames, diagnostics, and code actions when available.
-Use anchored `edit` for narrow changes. Use `ast_edit` only for repeated structural rewrites and explicitly apply or reject each proposal.
-
-## GitHub context
-
-`issue://` and `pr://` are fast cached read paths only.
-Before a GitHub mutation, reconciliation, or readback gate, obtain live `gh`/API evidence required by the owning generic skill.
+- **Browser:** use `~/.agents/skills/k-playwriter/SKILL.md` for all real-browser work (incl. existing tabs and live overlays), NOT OMP's native `browser` tool.
+- **Structured `read`:** prefer over shell readers for source ranges, archives (`.tar`/`.tgz`/`.zip`), read-only SQLite (`.sqlite`/`.db`), documents (PDF/office/EPUB/RTF), notebooks, images, and URLs (pass `:raw` when verbatim bytes matter).
+  Does NOT replace requested browser UI/frame evidence or live GitHub/API reads before mutations.
+- **Code intelligence:** use `lsp` (definitions/references/renames/diagnostics/code actions), anchored `edit` for narrow edits, and `ast_edit` only for repeated structural rewrites (explicitly apply/reject each proposal).
+- **GitHub cache:** `issue://` and `pr://` are cached reads only; fetch live `gh`/API evidence before mutations, reconciliation, or readbacks.

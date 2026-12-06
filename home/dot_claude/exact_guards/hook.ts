@@ -15,10 +15,6 @@ export type HookInput = {
 
 export type HookOutput = { hookSpecificOutput: Record<string, unknown> } | undefined
 
-export const deny = (reason: string): HookOutput => ({
-  hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
-})
-
 export type Ran = { exitCode: number; stdout: string }
 
 export const run = (argv: string[], options: { cwd?: string; stdin?: string; timeoutMs?: number } = {}): Ran => {

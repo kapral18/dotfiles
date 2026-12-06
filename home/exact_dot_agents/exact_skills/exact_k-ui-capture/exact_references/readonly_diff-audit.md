@@ -1,24 +1,20 @@
 # Diff audit
 
-## Step 1 — Audit the diff for capturable UI changes
+## Step 1 — Audit the diff
 
-Inspect the change set and itemize what can be visually proven:
+1. Resolve diff: `git diff origin/<base>...HEAD` + staged/unstaged working-tree changes, or `gh pr diff <n>`.
+2. Load `~/.agents/skills/k-ui-capture/references/proof-mode.md` and apply its Behavior inventory and media requirements to every user-visible change (exclude mechanical, test-only, and non-rendered changes).
+3. No user-visible surface → report `Not applicable` with changed-file evidence and stop.
 
-1. Resolve the diff: `git diff origin/<base>...HEAD` plus staged/unstaged working-tree changes, or `gh pr diff <n>` when a PR is named.
-2. Load `~/.agents/skills/k-ui-capture/references/proof-mode.md` and apply its complete Behavior inventory and media requirements to every user-visible change.
-   Mechanical, test-only, or non-rendered changes are not capture items.
-3. When the diff has no user-visible surface, report `Not applicable` with the changed-file evidence and stop.
+Done when every changed file is mapped to an inventory item (with media classification) or explicitly excluded, or `Not applicable` ends the run.
 
-Completion criterion: every changed file is accounted for as part of an inventory item or explicitly excluded, every item carries its media classification, or a `Not applicable` verdict with evidence ends the run.
+## Step 2 — Assemble capture inputs
 
-## Step 2 — Assemble the capture inputs
+Per item, supply the inputs required by Caller supplies in `~/.agents/skills/k-ui-capture/references/proof-mode.md`:
 
-Build the exact inputs the proof-mode contract's Caller supplies section requires, per item:
+- built/changed worktree path, branch/SHA, and changed UI paths
+- testable oracle (intended visual/UI state or behavior from diff, linked issue/PR, or user description; ask once if still ambiguous)
+- selected target packet and required runtime config
+- distinct `/tmp/ui-capture-<item-slug>/` output folder (or per shared pair when consolidated)
 
-- the built/changed worktree path and branch/sha, and the changed UI paths from Step 1
-- the intended visual/UI state or behavior (the oracle), derived from the diff, linked issue/PR context, or the user's description;
-  ask the user once when an item's oracle stays ambiguous after that
-- the selected target packet and required runtime config, resolved as the proof-mode contract's Caller supplies section directs
-- a distinct `/tmp/ui-capture-<item-slug>/` output folder per item, or per shared pair when the coverage plan consolidates items
-
-Completion criterion: every item has a testable oracle and a complete input set, or the item is reported blocked with what is missing.
+Done when every item has a testable oracle and complete inputs, or is reported blocked with what is missing.

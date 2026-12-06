@@ -1,52 +1,32 @@
 ---
 name: k-instruction-boundaries
-description: "Use when writing or refactoring AI-facing instructions; define forbidden behavior with hard boundaries and add affirmatives only when they sharpen execution."
+description: "Use when writing or refactoring AI-facing instructions: define forbidden behavior with hard boundaries and add affirmatives only to sharpen execution."
 disable-model-invocation: true
 ---
 
 # Instruction Boundaries For LLM Guidance
 
-LLMs can miss negation, but deleting negation can delete the boundary. Use hard prohibitions for forbidden behavior.
-Add affirmative wording when it tells the model exactly what to do next.
-
-Apply this whenever writing or editing AI-facing guidance text: SOPs, skills, prompts, agent profiles, hooks docs, instruction/reference files.
+Apply to all AI-facing text (SOPs, skills, prompts, agent profiles, hook docs, references).
+Deleting negation deletes the boundary — keep hard prohibitions for forbidden behavior, and add affirmatives only when they sharpen the next step.
 
 ## Rules
 
-1. **Default to hard boundaries for forbidden behavior.**
-   Use `MUST NOT`, `NEVER`, `do not`, `only when`, and `stop` when the behavior is banned, gated, or authorized only by an explicit condition.
-   Do not soften a ban into a preference, implication, or positive-only sentence.
-   - Weak: "Delete branches after user approval."
-   - Strong: "NEVER delete a branch unless the user explicitly asks to delete that branch."
-2. **Preserve standalone prohibitions when the forbidden set is clearer than the allowed set.**
-   Some rules are complete as a ban because the negative behavior is broader than any useful affirmative rewrite.
-   - Strong: "Do not build further reasoning on unverified external behavior."
-   - Strong: "Never publish human-visible content without explicit approval."
-3. **Add affirmatives only where they reduce ambiguity.**
-   Add the positive action when it narrows the next move, names the substitute, or makes verification easier.
-   - Strong: "Use `ReadFile` for file reads; do not use shell `cat`, `head`, or `tail`."
-   - Strong: "Mark unsupported claims as `Unknown`; do not guess from memory or similarity."
-4. **Use boundary/action/verification for high-risk gates.** When space allows, express the contract as: `Required: <positive behavior>.
-Forbidden: <hard ban>. Verify: <observable check>.` Keep the ban even when the required action is present.
-5. **Use emphasis as contract strength, not decoration.**
-   `MUST`, `MUST NOT`, and `NEVER` are valid for safety, authorization, destructive, publication, ownership, git, secret, compatibility, and verification gates.
-   Repetition or caps alone do not create precision; name the actor, object, condition, and consequence.
-6. **Distinguish instruction content from enforcement.** Source review can verify a written boundary; it does not prove model adherence.
-   Do not add wording tests, checklists or runtime machinery merely to verify an instruction.
-   Additional enforcement needs a concrete material failure; implementation changes follow `~/AGENTS.md` §3's minimum sufficient test protection rule.
-7. **Resolve material ambiguity.** Apply the precision rule in `~/AGENTS.md` §8.
-   Make the actor, action, scope, conditions, and observable result explicit where they affect execution.
-   If a plausible literal reading satisfies the words but misses the goal, rewrite the instruction or explicitly exclude that reading.
+1. **Hard boundaries for forbidden behavior:** use `MUST NOT`, `NEVER`, `do not`, `only when`, and `stop` for banned or gated behavior.
+   Never soften a ban into a preference or positive-only sentence (e.g. `NEVER delete a branch unless the user explicitly asks to delete that branch`, not `Delete branches after user approval`).
+2. **Keep standalone prohibitions** when the forbidden set is clearer than any affirmative rewrite (e.g. `Never publish human-visible content without explicit approval`).
+3. **Add affirmatives only to reduce ambiguity** — when naming the exact substitute, next step, or check (e.g. `Mark unsupported claims as Unknown; do not guess`).
+4. **High-risk gates:** prefer `Required: <positive>. Forbidden: <hard ban>. Verify: <observable check>.` —
+   retain the ban alongside the required action.
+5. **Emphasis = contract strength, not decoration:** reserve `MUST`, `MUST NOT`, and `NEVER` for safety, auth, destructive, publication, ownership, git, secret, compat, and verification gates.
+   Name actor, object, condition, and consequence.
+6. **Content vs enforcement:** source reads prove a written boundary, not model adherence.
+   Never add wording tests, checklists, or runtime machinery solely to assert an instruction;
+   new enforcement requires a concrete material failure (`~/AGENTS.md` §3 test-value rule).
+7. **Resolve material ambiguity (`~/AGENTS.md` §8):** make actor, action, scope, conditions, and observable outcome explicit.
+   If a literal reading satisfies the words yet misses the goal, rewrite or explicitly exclude that reading.
 
-## Fidelity Boundaries
+## Fidelity when rewriting
 
-Preserve meaning when rewriting:
-
-- Keep factual distinctions, negation, and qualifications; do not turn them into different instructions merely to prefer affirmative wording.
-- Preserve quotations and executable or machine-consumed text according to their source and tooling contracts.
-- Keep modal strength, scope, conditions, exceptions, identifiers, paths, and flags.
-- Rewrite or deduplicate a prohibition only when every independently reachable entry retains its guard.
-
-Examples, tables, and dense clauses may be clarified; their format alone does not require keeping the original sentence.
-
-Done when every forbidden behavior is expressed as a hard boundary, every affirmative clause adds precision rather than replacing the ban, material ambiguity is resolved, and no fact or qualifier was lost.
+Preserve factual distinctions, negation, qualifications, modal strength, scope, conditions, exceptions, identifiers, paths, flags, quotations, and machine-consumed text.
+Deduplicate a prohibition only when every independently reachable entry keeps its guard.
+Format (examples, tables, dense clauses) may change without keeping the original sentence.

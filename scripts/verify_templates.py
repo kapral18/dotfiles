@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Verify every chezmoi template under the source tree renders cleanly.
+"""Verify chezmoi templates render cleanly and brew partials are assembled.
 
 Each managed ``*.tmpl`` file is piped through ``chezmoi execute-template`` so
 that parse errors, unbalanced actions, undefined data keys, and renamed
 ``.chezmoidata`` fields are caught here -- before they break ``chezmoi apply``
 on a real machine (the worst time to discover them is a fresh bootstrap).
+Every ``.chezmoitemplates/brews/*.brewfile`` partial must also be included by
+``_assemble.brewfile`` when that manifest exists.
 
 Usage:
     verify_templates.py [SOURCE_DIR]
@@ -14,7 +16,8 @@ SOURCE_DIR defaults to the repo's ``home/`` directory (the chezmoi source root).
 interactive ``prompt*`` functions that only exist during ``chezmoi init``, not
 ``execute-template``.
 
-Exit status is non-zero if any template fails to render.
+Exit status is non-zero if any template fails to render or any brew partial is
+omitted from ``_assemble.brewfile``.
 """
 
 from __future__ import annotations
@@ -25,6 +28,23 @@ import sys
 from pathlib import Path
 
 SINGLE_INCLUDE_RE = re.compile(r'\s*\{\{-?\s*include\s+"([^"]+)"\s*-?\}\}\s*\Z')
+GO_TEMPLATE_COMMENT_RE = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.DOTALL)
+BREW_INCLUDE_RE = re.compile(r'\{\{-?\s*includeTemplate\s+"brews/([^"]+)"')
+
+
+def unincluded_brew_partials(source_dir: Path) -> list[str]:
+    """Return ``brews/*.brewfile`` partials absent from ``_assemble.brewfile``."""
+    brews_dir = source_dir / ".chezmoitemplates" / "brews"
+    assemble = brews_dir / "_assemble.brewfile"
+    if not assemble.is_file():
+        return []
+    uncommented = GO_TEMPLATE_COMMENT_RE.sub("", assemble.read_text(encoding="utf-8"))
+    included = set(BREW_INCLUDE_RE.findall(uncommented))
+    return [
+        path.name
+        for path in sorted(brews_dir.glob("*.brewfile"))
+        if path.name != "_assemble.brewfile" and path.name not in included
+    ]
 
 
 def find_templates(source_dir: Path) -> list[Path]:
@@ -119,7 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     templates = find_templates(source_dir)
-    if not templates:
+    unincluded = unincluded_brew_partials(source_dir)
+    if not templates and not unincluded:
         print(f"no templates found under {source_dir}")
         return 0
 
@@ -138,6 +159,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  \u2717 {_display_path(path, source_dir)}", file=sys.stderr)
             for line in message.splitlines():
                 print(f"      {line}", file=sys.stderr)
+    if unincluded:
+        print(
+            f"template verification failed ({len(unincluded)} brew partial(s) missing from _assemble.brewfile):",
+            file=sys.stderr,
+        )
+        for name in unincluded:
+            partial = source_dir / ".chezmoitemplates" / "brews" / name
+            print(f"  \u2717 {_display_path(partial, source_dir)}", file=sys.stderr)
+    if failures or unincluded:
         return 1
 
     print(f"template verification passed ({len(templates)} templates rendered)")

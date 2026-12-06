@@ -1,55 +1,46 @@
 # Shared Review Rules
 
-Every review mode uses these rules. Judging criteria live in `~/.agents/skills/k-review/references/judging_core.md`.
-Before drafting public-ready comments, replies, descriptions, or a PR verdict, and before any posting step, load `~/.agents/skills/k-review/references/review_delivery.md`.
-A local or plan report with no public-ready draft does not need it.
+Applies to every review mode. Judging criteria live in `~/.agents/skills/k-review/references/judging_core.md`.
+Load `~/.agents/skills/k-review/references/review_delivery.md` before drafting public-ready comments, replies, descriptions, or a PR verdict, or before posting (not needed for local/plan reports without public-ready drafts).
 
 ## Read-Only Probes
 
-- Start read-only investigation immediately; do not ask before read-only `git`/`gh` checks.
-- In large repositories, bound first-pass git probes: `GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false` for status, diff names, upstream, and log.
-  If a plain git probe prints nothing after one short wait, stop it and rerun the bounded form.
-- When saved or truncated output matters for a decision over every item, read the complete artifact.
+- Start read-only `git`/`gh` probes immediately without asking.
+- In large repos, bound first-pass git probes with `GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false` (if a plain probe hangs, stop and rerun bounded).
+- Read the complete artifact whenever truncated output matters for a decision over every item.
 
 ## Hard Constraints
 
-- Fix authority follows write scope from `~/.agents/skills/k-review/references/authorship.md`, not the review mode.
+- Fix authority follows `~/.agents/skills/k-review/references/authorship.md`, not the review mode.
 - Never create or switch worktrees proactively.
 - Never infer commit, push, reply, resolve, or label authority from review ownership.
 - Publication follows `~/AGENTS.md` §5: reuse approval only for its exact target, payload, and effect.
-- Verified bot threads may use the authority of a flow the user invoked; human, mixed, or ambiguous threads stay supervised,
-  except replies and comments on a PR you opened in this task (`~/AGENTS.md` §5).
+- Verified bot threads may use the authority of a flow the user invoked; human, mixed, or ambiguous threads stay supervised, except replies and comments on a PR you opened in this task (`~/AGENTS.md` §5).
 
 ## Base-Branch Context Gate (Mandatory)
 
-Goal: compare the change with how base (usually `main`) works today.
+Compare the change against base (usually `main`) using targeted base source/history questions (no unconditional query net).
+Current branch/PR files establish changed behavior; base reads are background evidence.
 
-- The current branch or PR files and diff establish the changed behavior; base-ref reads are background evidence.
-- Ask targeted questions of base source and history; do not run an unconditional query net.
-- For modified guards, conditionals, fallback branches, or legacy helpers, load and apply the Historical Archaeology Gate in `~/.agents/skills/k-review/references/judging_change.md`.
-  It owns bounded history probes and the distinction between an obsolete guard and a reintroduced defect.
-- Report the base/head scope and evidence source in a `Base context:` line. This is assistant metadata, never GitHub comment text.
+- For modified guards, conditionals, fallback branches, or legacy helpers, load Historical Archaeology Gate in `~/.agents/skills/k-review/references/judging_change.md`.
+- Emit a `Base context:` line with base/head scope and evidence source (assistant metadata only — never GitHub comment text).
 
 ## PR Pending Reviews
 
-For PR modes, run Pending Review Intake and Existing Pending Review Reconciliation from `~/.agents/skills/k-review/references/pr_common.md`.
-If reconciliation is unknown and checkable, do not draft, post, or submit review feedback.
-Every PR output that may become GitHub feedback includes the `Pending review reconciliation:` line.
+In PR modes, run Pending Review Intake and Existing Pending Review Reconciliation from `~/.agents/skills/k-review/references/pr_common.md`.
+If reconciliation is unknown and checkable, do not draft, post, or submit feedback.
+Include `Pending review reconciliation:` in every PR output that may become GitHub feedback.
 
 ## Review Queue
 
-Long or multi-turn reviews keep a findings queue in a scratch file: `/tmp/k-review/<owner>-<repo>-pr<n>.md`, or `/tmp/k-review/local-<repo>-<branch>.md`.
-Take `<n>` from this session's `,gh-prw --number` output, never from memory or a summary.
+Keep multi-turn review state in `/tmp/k-review/<owner>-<repo>-pr<n>.md` (take `<n>` from this session's `,gh-prw --number`, never memory) or `/tmp/k-review/local-<repo>-<branch>.md`:
 
-Record:
+- **identity:** `pr: <owner/repo>#<n>` or `local: <base>..<head>`, `base_sha`, `head_sha`, `snapshot_at`, `discussion_at`
+- **entries:** id, author type (`human`|`bot`), severity, `file:line`, one-line summary, status (`open`|`fixed`|`dismissed`|`resolved`|`awaiting-approval`), evidence + source fingerprints
+- **checks run:** command, result, head SHA
+- **open PR-body obligations** and current queue position
 
-- identity: `pr: <owner/repo>#<n>` or `local: <base>..<head>`, `base_sha`, `head_sha`, `snapshot_at`, `discussion_at`
-- per finding or thread: id, author type (`human`|`bot`), severity, `file:line`, one-line description, status (`open`|`fixed`|`dismissed`|`resolved`|`awaiting-approval`), and evidence with source fingerprints
-- checks run: command, result, head SHA
-- open PR-body obligations and the current queue position
-
-On a later turn, read the queue first and continue from it.
-Queue assertions are leads. Reuse verified evidence and check results only while their relevant source and inputs match the saved snapshot,
-including local uncommitted and untracked files; an unchanged HEAD alone is insufficient.
-Re-read changed anchors and rerun only affected checks. An unchanged snapshot needs no repeated review or check.
-When the user switches harness or session, save the queue summary with `,task handoff save <topic>` (see `k-handoff`).
+On later turns, read the queue first.
+Treat assertions as leads; reuse verified evidence/checks only while relevant source and local uncommitted/untracked files still match the snapshot (unchanged HEAD alone is insufficient).
+Re-read changed anchors and rerun only affected checks.
+Save cross-session summaries with `,task handoff save <topic>` (`~/.agents/skills/k-handoff/SKILL.md`).

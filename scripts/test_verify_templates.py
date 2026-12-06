@@ -133,6 +133,31 @@ class TestVerifyTemplates(unittest.TestCase):
                 rc = verify_templates.main([str(root)])
             assert rc == 0
 
+    def test_unincluded_brew_partials_flags_only_missing_entries(self):
+        import verify_templates
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "src"
+            brews = source / ".chezmoitemplates" / "brews"
+            brews.mkdir(parents=True)
+            (brews / "_assemble.brewfile").write_text(
+                '{{ includeTemplate "brews/01-kept.brewfile" . -}}\n'
+                '{{/* includeTemplate "brews/02-commented.brewfile" . */}}\n'
+                '{{- /*\n{{ includeTemplate "brews/03-wrapped.brewfile" . -}}\n*/ -}}\n'
+            )
+            (brews / "01-kept.brewfile").write_text('brew "jq"\n')
+            (brews / "02-commented.brewfile").write_text('brew "fd"\n')
+            (brews / "03-wrapped.brewfile").write_text('brew "rg"\n')
+
+            assert verify_templates.unincluded_brew_partials(source) == [
+                "02-commented.brewfile",
+                "03-wrapped.brewfile",
+            ]
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                assert verify_templates.main([str(source)]) == 1
+            assert "src/.chezmoitemplates/brews/02-commented.brewfile" in err.getvalue()
+            assert "src/.chezmoitemplates/brews/03-wrapped.brewfile" in err.getvalue()
+
 
 if __name__ == "__main__":
     unittest.main()

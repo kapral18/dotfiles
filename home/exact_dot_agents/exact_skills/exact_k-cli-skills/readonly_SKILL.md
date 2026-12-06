@@ -26,8 +26,8 @@ Before checking or upgrading an existing CLI skill, read and follow `~/.agents/s
 
 ## Skill Source Layout
 
-| What               | Path                                          |
-| ------------------ | --------------------------------------------- |
-| skills source dir  | `home/exact_dot_agents/exact_skills/`         |
-| skill entrypoint   | `exact_<name>/readonly_SKILL.md`              |
-| optional reference | `exact_<name>/exact_references/readonly_*.md` |
+| What               | Path                                            |
+| ------------------ | ----------------------------------------------- |
+| skills source dir  | `home/exact_dot_agents/exact_skills/`           |
+| skill entrypoint   | `exact_k-<name>/readonly_SKILL.md`              |
+| optional reference | `exact_k-<name>/exact_references/readonly_*.md` |

@@ -1,75 +1,18 @@
 ---
 name: k-walkthrough
-description: "Explore a codebase interactively: trace execution flows, map component relationships, and render architectural diagrams."
+description: "Explore a codebase interactively: trace flows, map component relationships, and render architectural diagrams."
 disable-model-invocation: true
 ---
 
-# Walkthrough Skill
+# Walkthrough
 
-Create interactive exploratory diagrams for understanding codebase architecture and system design.
+Read-only exploration of multi-component architecture, execution flows, and relationships (skip for single-file reads, quick symbol lookups, or code edits).
 
-## When to Use
-
-- Exploring codebase architecture and structure
-- Understanding code flows and execution paths
-- Visualizing relationships between components, modules, or services
-- Onboarding to unfamiliar codebases
-- Documenting complex system interactions
-- Showing "how X works" or "how components connect"
-
-## When NOT to Use
-
-- Simple file reading
-- Single file analysis without relationship context
-- Modifying or editing code
-- Quick lookups of specific symbols or functions
-
-## First Actions
-
-1. Restate the system/question you are explaining and the boundary of the walkthrough.
-2. Identify likely entrypoints, main components, and evidence sources.
-3. Decide whether the user's goal needs a diagram or a written walkthrough.
-
-## Workflow
-
-### Step 1: Explore the Codebase
-
-Explore codebase structure and relationships by following references, imports, and call sites.
-
-If your environment provides dedicated walkthrough tooling (for example a `walkthrough(...)` explorer and a `walkthrough_diagram(...)` renderer), prefer that over manual exploration.
-If those tools are not available, do the same workflow using local file reads and searches.
-
-When using a walkthrough tool, provide:
-
-- `topic`: the specific question/area to explore (example: "How does auth flow work?")
-- `context`: optional extra constraints or what the user cares about
-
-When base-branch context helps:
-
-- If you are investigating a PR and need additional context from `main` (existing behavior, patterns, related call sites), read it from the base ref (`git show <base>:<path>`, local `rg`).
-- Treat base-ref reads as base-branch context only; validate the actual change by reading the local branch diff.
-
-### Step 2: Present The Walkthrough
-
-Present the walkthrough once every node/step in the stated boundary is backed by a concrete evidence anchor (file path + symbol or call site), or the user has narrowed the boundary.
-
-- If the system is complex or the user asked for a diagram, render an interactive ASCII diagram.
-- If a diagram would add little value, give a concise written walkthrough with the same evidence trail instead.
-
-When rendering a diagram, provide:
-
-- `code`: ASCII diagram showing component relationships
-- `summary`: One-sentence description of what the diagram illustrates
-- `nodes`: Metadata for clickable nodes with titles, descriptions, and links
-
-## Output
-
-- Give an evidence-backed walkthrough with file/path references.
-- Render a diagram only when it materially improves understanding.
-
-## Node Metadata and diagram example
-
-Before rendering a diagram, read and follow `~/.agents/skills/k-walkthrough/references/diagram-nodes.md` in full for node metadata and the complete example.
-Written walkthroughs do not require this reference.
-
-When available, tool calls are `walkthrough(topic, context)` and `walkthrough_diagram(code, summary, nodes)`.
+1. **Frame:** restate the question, boundary, likely entrypoints, and whether a diagram or written walkthrough fits best.
+2. **Explore:** follow references, imports, and call sites.
+   Prefer dedicated tools when available — `walkthrough(topic, context)` and `walkthrough_diagram(code, summary, nodes)` —
+   otherwise local file reads and searches.
+   For PR context from base, read `git show <base>:<path>` + local `rg` as background only; validate changes against the branch diff.
+3. **Present:** anchor every node/step inside the boundary to a concrete `file` + symbol/callsite.
+   Render an ASCII diagram only when it materially improves understanding — load `~/.agents/skills/k-walkthrough/references/diagram-nodes.md` first for node metadata (not needed for written walkthroughs).
+   Otherwise emit a concise written walkthrough with the same evidence trail.

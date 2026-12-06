@@ -3,73 +3,41 @@ name: k-git
 description: "Use for local git operations: status, diff, log, staging, branches, commits, pushes, rebases, conflicts."
 ---
 
-# Git Workflow Skill
+# Git Workflow
 
-External truth applies:
+Verify version-dependent flags via `git --version` / `git help <cmd>`.
 
-- verify behavior from the actual repo/version (`git --version`, `git help <cmd>`); do not rely on memory.
+Route elsewhere:
 
-Do not use:
+- GitHub/`gh` operations: `~/.agents/skills/k-github/SKILL.md`
+- PR/issue text composition: `~/.agents/skills/k-compose-pr/SKILL.md`, `~/.agents/skills/k-compose-issue/SKILL.md`
+- Worktrees: `~/.agents/skills/k-worktrees/SKILL.md`
 
-- GitHub/`gh` operations (PRs, issues, labels, comments, reviews): `~/.agents/skills/k-github/SKILL.md`
-- Writing-only PR/issue composition: `~/.agents/skills/k-compose-pr/SKILL.md`, `~/.agents/skills/k-compose-issue/SKILL.md`
-- Worktree management (create/switch/remove worktrees, PR worktrees): `~/.agents/skills/k-worktrees/SKILL.md`
+## Read-only probes
 
-First actions:
+Start narrow (status, branch, upstream, changed paths, smallest commit range).
+In large repos — or if plain `git status`/`diff` stalls — stop it and use:
 
-1. Establish repo state with the smallest relevant read-only probes (`git status`, `git diff`, `git log`, branch name).
-2. Use the actual repo's history/configuration as the source of truth for workflow conventions.
-3. Before any commit/push, restate the exact command and apply the approvals/push policy below.
+- `GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false status --short --branch`
+- `GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false diff --name-only`
 
-Large-repo probe safety:
+## Remote credential safety
 
-- For initial status/diff/routing probes in large repositories, prefer bounded read-only commands:
-  - `GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false status --short --branch`
-  - `GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false diff --name-only`
-- If a plain `git status`, `git diff`, or branch/upstream probe produces no output after one short wait, stop that command and rerun the bounded form above instead of waiting on the same git process.
-- Keep the first probe narrow: status, branch, upstream, changed paths, and the smallest commit range needed for the task.
+NEVER print configured remote URLs verbatim (`git remote -v`, `git remote show <name>`, `git remote get-url`, `git config --get remote.*.url`, broad `git config --list`/`--show-origin` can expose URL userinfo; `sop-guard` blocks unpiped `git remote -v`, `git remote [-v] show <name>`, `git remote -v show`, and `get-url`).
+Identify repos/PRs via `gh repo view`/`gh pr view` and list names via `git remote`.
+If URL semantics are strictly required, redact userinfo inside the command pipeline before output reaches the model and emit only the redacted form.
 
-Remote credential-output safety:
+## Safety and approvals
 
-- Never print configured remote URLs verbatim.
-  Commands such as `git remote -v`, `git remote get-url`, `git config --get remote.*.url`, and broad `git config --list` / `--show-origin` probes may expose credentials embedded as URL userinfo.
-- Resolve repository and PR identity with platform metadata (`gh repo view`, `gh pr view`) and list remote names with `git remote`;
-  a named remote is sufficient for fetch/push commands.
-- Inspect an exact remote URL only when the task materially depends on URL semantics.
-  Redact userinfo inside the local command pipeline before any output reaches the model, and return only the redacted value;
-  never emit or interpolate the raw URL into model-visible text.
-- Redaction is not permission to inspect credential-bearing configuration.
-  Prefer a probe that never reads the URL when remote names or platform metadata answer the question.
+- Change git config, run destructive commands (hard resets, plain `--force` pushes), or bypass hooks (`--no-verify`) ONLY when explicitly requested.
+  (`sop-guard` blocks `git stash drop`/`clear` and stops `git reset --hard` once per session.)
+- Follow Approval scope in `~/.agents/skills/k-git/references/commit-push.md`.
+  Content approval ("make it generic", "fix it") authorizes edits only — stop at the working tree without a commit/push request.
+  A `k-pr-fix-loop` approval packet covers only that batch.
+- Before composing a commit message or running commit, amend, merge, rebase, or push, MUST load and follow `~/.agents/skills/k-git/references/commit-push.md`, and restate the exact command first.
+- NEVER merge a PR into the base branch via CLI; merge via the GitHub UI.
+- Branch naming: match repo/team convention; otherwise `<type>/<scope>/<kebab-description>` (e.g. `chore/pi/update-sop-wording`).
 
-Safety protocol:
+## Output
 
-- change git config only when explicitly requested
-- run destructive/irreversible commands (hard resets, plain `--force` pushes) only when explicitly requested
-- bypass hooks (`--no-verify`, etc.) only when explicitly requested
-
-Approvals:
-
-- Commit and push authority follows the Approval scope in `references/commit-push.md`:
-  which request covers which later commits, merges, and pushes.
-- Content approval is not a commit request: "make it generic", "fix it", or approval of file edits authorizes the edits only.
-  Without a commit or push request in the task, stop at the working tree and report the change set.
-- A user-invoked `k-pr-fix-loop` approval packet authorizes only that batch's commits and push; it is not a standing approval.
-
-Commit and push procedure (mandatory):
-
-Before composing a commit message or running commit, amend, merge, rebase, or push commands, MUST load and follow `~/.agents/skills/k-git/references/commit-push.md`.
-Do not execute those commands until its push, amend, commit-quality, and attribution rules have been applied.
-
-Branching:
-
-- follow repo/team branch naming if one exists; otherwise default to `<type>/<scope>/<kebab-description>` (example:
-  `chore/pi/update-sop-wording`)
-
-Merge policy:
-
-- never merge a PR into the base branch via CLI; PR merges happen via the GitHub UI
-
-Output:
-
-- Summarize repo state, the command(s) run, and the verification result.
-- If a requested action would be destructive or cross into another skill's scope, stop and route instead of improvising.
+Report repo state, commands run, and verification result. Stop and route if a requested action crosses into another skill's scope.

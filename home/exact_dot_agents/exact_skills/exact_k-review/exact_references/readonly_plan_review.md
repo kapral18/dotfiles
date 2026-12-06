@@ -1,66 +1,36 @@
 # Mode: Plan Review
 
-Before reviewing, load `~/.agents/skills/k-review/references/adversarial_stance.md`; reuse it if already loaded in full.
+Load `~/.agents/skills/k-review/references/adversarial_stance.md` (reuse if still in context).
+Use to judge an existing plan, design doc, RFC, issue body, or pasted text — not implemented diffs (`~/.agents/skills/k-review/references/local_changes.md` or PR modes) and not plan rewriting.
 
-Use when:
+## Subject intake & base context (blocking)
 
-- the user asks to review a plan, design document, implementation proposal, or RFC before (or during) implementation
-- the subject is a document, issue body, or pasted text — not a diff or PR
+- Read the complete plan artifact (every section, checkbox, code block) and referenced artifacts (issues, PRs, docs, prior plans).
+  Stop and ask if truncated or missing linked docs.
+- Apply Base-Branch Context Gate (`~/.agents/skills/k-review/references/shared_rules.md`) driven by the plan's claims/symbols;
+  report `Base context: ..., base=<branch the plan targets>, diff=n/a (plan review)`.
+- Verify every named file, symbol, system, and behavior against source (Truth Validation Framework).
 
-Out of scope:
+## Judge in one pass (ordered by risk)
 
-- reviewing implemented changes (use `~/.agents/skills/k-review/references/local_changes.md` or the PR modes)
-- authoring or rewriting the plan (this mode judges an existing plan)
-
-## Subject Intake (Blocking)
-
-- Read the complete plan artifact: the full raw file/issue/body content, every section, checkbox, and code block (Complete Artifacts rule).
-- Resolve every referenced artifact the plan relies on (issues, PRs, docs, prior plans) before judging claims that depend on them.
-- If the plan is only partially available (truncated paste, missing linked doc), stop and ask for the full artifact.
-
-## Base Context (Mandatory)
-
-A plan is a set of claims about the codebase plus a set of intended steps. Both must be checked against codebase reality.
-
-- Follow the Base-Branch Context Gate in `~/.agents/skills/k-review/references/shared_rules.md`, adapted for the missing diff:
-  generate the local-source questions from the plan's claims and named symbols instead of a diff, and report the required line as `Base context: ..., base=<branch the plan targets>, diff=n/a (plan review)`.
-- Resolve identity for every file, symbol, system, or behavior the plan names:
-  it exists, and the plan's description of it matches the source.
-- A plan claim about current behavior is a hypothesis until anchored in a file read or probe (Truth Validation Framework).
-
-## Judge The Plan
-
-Walk the plan end-to-end, ordered by risk:
-
-1. **Premise:** the problem the plan solves is real and current (the bug exists on base; the need has not been superseded).
-2. **Assumptions:** every claim about existing behavior/structure is verified against source; flag each mismatch with evidence.
-3. **Feasibility:** each step is implementable as written — named APIs/symbols exist, boundaries are respected, and no step depends on something only a later step creates.
-4. **Coverage-checklist classes, reframed for plans:** security, data-loss, and performance implications of the planned approach;
-   verification/test steps present for risky behavior; documentation impact acknowledged.
-   Apply the Check-Coverage Exemption in `~/.agents/skills/k-review/references/judging_core.md` (plan clause):
-   do not report formatting, lint, or type-error classes the repo's existing checks catch at implementation.
-5. **Gates by content:** planned removals get the Deletion-Safety Audit and Historical Archaeology Gate;
-   planned replacements the Replacement/Migration Parity Gate; a stateful/parser-like plan must name evidence for material transition risks and preserved behavior under the State-Machine Verification Gate;
-   cross-module/deploy plans the Systemic-Risk Checks; user-facing flows the Product-Flow Lens;
-   alerting/monitoring work the Signal-Quality Gate.
-6. **Gaps:** missing steps, unowned risks, absent rollback/verification, and co-edit-set members the plan does not mention (docs, diagrams, configs).
-7. **Compatibility intent:** the plan's compatibility posture is explicit and matches the request;
-   flag unrequested shims/legacy paths.
-8. **Simplicity:** flag steps a simpler approach makes unnecessary; name the simpler path and its tradeoff.
-
-## Judge once
-
-Judge the complete plan and source evidence in one pass, with adversarial framing.
-Return unsupported assumptions and concrete gaps without rewriting the plan or restarting research.
+1. **Premise:** problem exists on base and is not superseded.
+2. **Assumptions:** every claim about existing code verified; flag mismatches with evidence.
+3. **Feasibility:** named APIs/symbols exist, boundaries respected, no forward dependency on a later step.
+4. **Checklist classes:** security, data-loss, performance, verification steps for risky behavior, doc impact.
+   Apply plan clause of Check-Coverage Exemption (`~/.agents/skills/k-review/references/judging_core.md`):
+   exempt only format/lint/type classes existing checks catch mechanically.
+5. **Content gates (`~/.agents/skills/k-review/references/judging_core.md`):** apply matching Deletion-Safety, Historical Archaeology, Parity, State-Machine, Systemic-Risk, Product-Flow, and Signal-Quality gates.
+6. **Gaps:** missing steps, unowned risks, absent rollback/verification, unmentioned co-edits (docs, diagrams, configs).
+7. **Compatibility:** posture explicit and matches request; flag unrequested shims/legacy paths.
+8. **Simplicity:** flag unnecessary steps; name the simpler path and tradeoff.
 
 ## Output
 
-Feedback only. Do not edit the plan document or write code unless the user explicitly asks.
+Feedback only; never edit the plan or write code unless explicitly asked.
+Prefer probing questions over prescribing implementations unless fixes are requested. Include:
 
-- Advisor discipline: prefer probing questions that make the author re-examine an assumption or fork over prescribing a specific implementation; reserve concrete fixes for when the user asks.
-  A finding that dictates the solution forecloses alternatives the author may have reason to prefer.
-- `Base context:` line (see ~/.agents/skills/k-review/references/shared_rules.md).
-- Findings ordered by severity, each anchored to the plan section/step plus the code/probe evidence that supports it.
-- Assumption ledger: which plan claims were confirmed, which were refuted, and which remain `Unknown` because they are not locally verifiable.
+- `Base context:` line (`~/.agents/skills/k-review/references/shared_rules.md`).
+- Findings ordered by severity, anchored to plan section/step + code/probe evidence.
+- Assumption ledger: confirmed, refuted, and `Unknown` (not locally verifiable).
 - Missing steps and unowned risks.
-- Recommendation: `proceed` / `revise` (name the blocking findings) / `needs clarification` (ask exactly one question, last, under `Decision needed:`).
+- Recommendation: `proceed` / `revise` (blocking findings) / `needs clarification` (one question last under `Decision needed:`).

@@ -8,7 +8,6 @@ Adjust `origin`, `destination`, and `dates` for the request.
 ```bash
 python3 - <<'PY'
 import json
-import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
@@ -34,6 +33,7 @@ def search(day):
     ]
     completed = subprocess.run(
         cmd,
+        check=False,
         text=True,
         capture_output=True,
         timeout=180,

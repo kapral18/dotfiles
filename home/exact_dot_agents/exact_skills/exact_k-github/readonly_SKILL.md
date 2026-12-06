@@ -1,139 +1,69 @@
 ---
 name: k-github
-description: "Use for GitHub effects and GitHub issue context/targeting: PRs, issues, comments, reviews, labels, releases, merges, gists, attachments."
+description: "Use for GitHub effects and issue context/targeting: PRs, issues, comments, reviews, labels, releases, merges, gists, attachments."
 ---
 
-# GitHub + gh Skill
+# GitHub + `gh`
 
-Defaults:
+- Set `GH_PAGER=cat` for non-interactive runs.
+- NEVER merge into the base branch via CLI; merge via the GitHub UI.
+- Gists: use `gh gist` or `gh api` (do not fetch gist URLs directly).
+- Attachment uploads (`user-attachments` impossible via REST/GraphQL): `~/.agents/skills/k-github/references/attachments.md`.
+- Sub-issue parent-child API: `~/.agents/skills/k-github/references/sub-issues.md`.
+- Do not add/modify repo `.github/*` templates unless explicitly asked.
+- Domain overlays: select from verified repo/org evidence, never guessed from wording.
 
-- Use `gh` CLI; set `GH_PAGER=cat` for non-interactive reliability.
-- Follow repo merge settings; merge into the base branch only via the GitHub UI, never via CLI.
-- Gists: use `gh gist` or `gh api`; do not fetch gist URLs directly.
-- Attachment uploads (local images/videos/files -> `user-attachments`) are impossible via REST/GraphQL;
-  use `~/.agents/skills/k-github/references/attachments.md`.
+Route away: draft-only text (`k-compose-pr` / `k-compose-issue`), PR review feedback/thread handling (`k-review`), local git (`k-git`), worktrees (`k-worktrees`).
+Human-visible wording follows `~/.agents/skills/k-communication/SKILL.md`.
 
 ## Targeting
 
-- Implicit current PR (“this PR”, “current PR”, “PR for this branch”): resolve with `,gh-prw --number` / `,gh-prw --url`.
-  Assume current-branch PR only when wording clearly implies it.
-  `,gh-prw` already probes the current branch + commit SHA fallback, so a number literal that returns "could not resolve" is a hint that the number is wrong, not a signal that the helper is broken.
-- If the user names a number that `,gh-prw` cannot resolve: reroute before writing prose about it.
-  Fallback chain (each step is read-only and cheap):
-  1. `,gh-prw --number <n>` — handles the typical case (number, branch, commit SHA).
-  2. `gh pr view --repo <upstream-fork-owner>/<repo> <n>` — for branches that target a different fork than the authenticated `gh` account (verified via `gh auth status`, not assumed from `git config`).
-  3. `gh pr view` (no args) — relies on the branch's tracked remote, regardless of authenticated `gh` account.
-  4. `gh pr view <branch> --repo <owner>/<repo>` — use the verified target repository when the branch is on a fork without a default-remote config.
-  5. `gh issue view <n> --repo <owner>/<repo>` — covers the common case where a number is an issue, not a PR.
-- Implicit current issue: resolve with `,gh-issuew --number` / `,gh-issuew --url`; same fallback applies if the helper fails.
-  Verify the association from repository and object metadata; NEVER treat a branch number alone as the issue identity.
+- Implicit "current PR/issue": resolve via `,gh-prw` or `,gh-issuew` (`--number` / `--url`).
+  `,gh-prw` already checks current branch + commit SHA fallback, so "could not resolve" hints a wrong number, not a broken helper.
+- Read-only fallback chain when a named number fails to resolve:
+  1. `,gh-prw --number <n>`
+  2. `gh pr view --repo <upstream-fork-owner>/<repo> <n>` (verify account via `gh auth status`, not `git config`)
+  3. `gh pr view` (tracked remote)
+  4. `gh pr view <branch> --repo <owner>/<repo>`
+  5. `gh issue view <n> --repo <owner>/<repo>`
+- NEVER infer issue identity solely from a branch number; verify from repo/object metadata.
 
-## GitHub Context Intake + Reference Resolution
+## GitHub Context Intake & Reference Resolution (read-only)
 
-Use this read-only intake before issue diagnosis, implementation, or review work.
-It does not require a PR or review workflow, and intake-only use MUST NOT start PR resolution, pending-review handling, mutation, or unrelated reference workflows.
+Run before issue diagnosis, implementation, or context-dependent actions (PR/issue creation, body/title edits, replies/resolves, inferred labels, follow-ups; fully specified mechanical actions like adding a named label are exempt).
+Intake-only use MUST NOT trigger PR resolution, pending-review handling, mutation, or unrelated workflows.
 
-Read complete primary discussion before relying on it: an issue's full body and comments;
-a PR's full body, review threads and replies, current-account pending drafts, and diff metadata through the existing `~/.agents/skills/k-review/references/pr_snapshot.md` pack.
-Do not rely on summaries, previews, truncated/compacted output, or sliced fields such as `body[0:N]`.
-Retrieve complete raw artifacts with pagination before relying on them, and reuse an already-complete pack or artifact instead of refetching it.
-Reading discussion establishes intent and claims; it does not prove technical claims.
+- Read **complete** paginated raw discussion (never summaries, previews, or sliced `body[0:N]`); reuse already-complete artifacts:
+  issue body + comments, or PR pack via `~/.agents/skills/k-review/references/pr_snapshot.md`.
+  Discussion proves intent/claims, not technical truth.
+- Follow a link ONLY when it can settle a named material question (intent, changed behavior, claimed precedent, acceptance condition);
+  record the question first. Do not crawl links recursively or invent questions from incidental URLs.
+- Keep a visited set by canonical URL/object ID.
+  For a selected issue/PR, read full discussion (diff/files only when code-dependent);
+  for threads, read author, order, resolution, and outdated state; for media, use `~/.agents/skills/k-review/references/pr_snapshot.md` → Media and inspect the actual file (for video/GIF, inspect transitions + surrounding states + material audio/captions).
+  If required visuals are missing/inaccessible/unclear, stop and ask.
+- Stop expansion once the named question is answered or blocked; log `{question, source, complete_status, conclusion/blocker}` in the topic artifact.
+  Report only decision-relevant conclusions and pointers.
+- If context is contested, historical, or precedent-dependent, also run Ambient Topic Exploration in `~/.agents/skills/k-review/references/pr_context_audits.md`.
 
-Follow a reference only when it can settle a named material question about intent, changed behavior, a claimed precedent, or an acceptance condition.
-Record that question before following further links. The presence of a URL is not an instruction to fetch it.
-Do not recursively crawl every reachable or potentially relevant reference.
+## First actions & approvals
 
-- Keep a visited set by canonical URL/object ID and reuse each complete artifact.
-- For a selected issue/PR, read its full body and discussion before relying on it;
-  inspect its diff/files only when the claim depends on code.
-- For a selected comment/thread, read the complete thread with author, order, resolution, and outdated state.
-- For selected media, use `~/.agents/skills/k-review/references/pr_snapshot.md` → Media, inspect the actual file, and retain the manifest evidence.
-  For video/GIF claims, inspect the relevant transition plus surrounding states and audio/captions when material.
-- If a claim depends on visuals and visuals are missing, inaccessible, or unclear, stop and ask for visuals or better access before making that claim.
-- Stop reference expansion when the named question is answered or the required source is inaccessible.
-  Do not create new questions solely from incidental links. Report material unresolved questions as blocked.
+1. Resolve exact target repo/object; sanitize session-specific hosts, ports, workspace/temp paths, browser sessions, and local usernames before public edits (use reproducible steps).
+2. Every GitHub side effect requires explicit approval unless `~/AGENTS.md` §5 exempts it;
+   reuse authorization only within its exact target, scope, and effect — NEVER broaden it.
+   - A `k-pr-fix-loop` packet authorizes scoped PR body edits, needed media uploads, review-thread replies, and resolving addressed threads in that batch only.
+   - "Create a PR" covers drafted title + body (`k-compose-pr` packet), NOT unnamed labels/metadata (list under `Proposed:`).
+   - On a PR you opened in this task, comments/replies need no approval (`~/AGENTS.md` §5); resolving a human reviewer's thread still does.
+   - Bot classification: use verified domain overlay allowlist if loaded, else strictly `user.type == "Bot"` or login ending `[bot]` (verify via `gh api repos/OWNER/REPO/pulls/comments/COMMENT_ID --jq '{login:.user.login, type:.user.type}'`).
+     Only verified bot threads may be auto-replied/resolved inside an explicit flow; ambiguous/mixed threads fail safe to human.
+3. Restate exact target and action before each side effect; verify via `gh`/API read-back afterward and report URL/ID/state.
 
-Keep the intake ledger in the existing topic artifact: question, source, complete-content status, conclusion or access blocker.
-User output contains only decision-relevant conclusions and evidence pointers, not a crawl transcript.
+## Operation references (load before executing)
 
-## Route away
-
-- Draft-only PR/issue text: `k-compose-pr` / `k-compose-issue`.
-- PR review feedback, PR-fix verification, thread handling, review-comment drafting: `k-review`.
-- Local git operations: `k-git`.
-- Worktree management: `k-worktrees`.
-
-## Domain overlays
-
-A domain overlay is selected from verified repo/org evidence, not guessed from wording.
-
-## First actions
-
-1. Resolve exact target repo/object (PR, issue, comment thread, release) before mutating anything.
-2. For context-dependent actions — PR/issue creation, body/title edits, replies/resolves, inferred labels, or follow-ups —
-   run this skill's GitHub Context Intake + Reference Resolution before composing or mutating.
-   PR creation is a composition action; it is not exempt.
-   Fully specified mechanical actions, such as applying an explicitly named label, are exempt.
-3. If context is contested, historical, or precedent-dependent, also run Ambient Topic Exploration from `~/.agents/skills/k-review/references/pr_context_audits.md`.
-4. If authored text, review reasoning, labels, ownership, or repo-specific metadata are needed, invoke the required secondary skill/overlay before posting/applying.
-5. Before public PR/issue text changes, sanitize session-specific hosts, ports, workspace/temp paths, browser sessions, and local usernames;
-   replace local-only validation with reproducible steps.
-
-## Approvals
-
-- A GitHub side effect needs explicit approval unless the user instructed otherwise or `~/AGENTS.md` §5 exempts it:
-  create/edit PRs/issues, comments/reviews, metadata, merge, release, uploads.
-- `~/AGENTS.md` §5 owns publication approval.
-  Reuse existing authorization only within its target, scope, and allowed effects; NEVER broaden it to a new target or effect.
-- A user-invoked `k-pr-fix-loop` approval packet is explicit approval for scoped PR body edits, needed PR media uploads, review-thread replies, and resolving addressed threads in that loop only.
-- Existing PR body/title edits follow `~/.agents/skills/k-github/references/pr-create.md`;
-  that packet decides whether the user's approval for the current PR workflow covers the edit or whether a draft must be surfaced first.
-- A request to "create a PR" covers the title and body you draft from the `k-compose-pr` packet (`~/AGENTS.md` §5);
-  see pr-create.md Approval handling.
-  It does not cover labels or other metadata, which the request does not name: list those under `Proposed:`.
-- Before using a known-bot allowlist, verify/load the domain overlay; otherwise classify bots only from GitHub `user.type == "Bot"` or login ending `[bot]`.
-- Human-visible replies/resolves/comments are supervised: draft unapproved authored content, show exact payload + target, and wait only when approval under `~/AGENTS.md` §5 does not already cover it.
-  On a PR you opened in this task, replies and comments need no approval (`~/AGENTS.md` §5); resolving a human reviewer's thread still does.
-  Elsewhere, only verified bot-authored threads may be auto-replied/auto-resolved inside an explicitly invoked flow;
-  ambiguous/mixed threads fail safe to human.
-  Verify author type via API, e.g. `gh api repos/OWNER/REPO/pulls/comments/COMMENT_ID --jq '{login:.user.login, type:.user.type}'`.
-- Human-visible wording (PR/issue bodies, comments, replies, review summaries, release notes) follows `~/.agents/skills/k-communication/SKILL.md`; this skill owns mechanics only.
-
-## PR review side effects
-
-- Never include `event` in create-review payloads; `POST /reviews` without `event` creates a pending draft.
-  Publish only via a separate submit call after the applicable approval (`~/AGENTS.md` §5).
-- Before create/append/delete-recreate/submit, reconcile current-account pending reviews with the new payload; do not fragment feedback.
-  Append net-new comments to an existing pending review; delete/recreate only to change or drop existing ones.
-- UI-related review feedback needs screenshot handoff evidence outside the body, a source-settled note (styles, props, component contract), or a valid blocker/non-applicability reason.
-- Full mechanics live in `~/.agents/skills/k-github/references/pr-reviews.md`.
-
-## PR review comments
-
-- Use bash/zsh `$'...'` so `\n` becomes real line breaks; never send literal `\n`.
-- Commit references must be clickable full GitHub URLs.
-- UI-related comments/replies/PR-level feedback need screenshot handoff evidence outside the body, a source-settled note (styles, props, component contract), or a valid blocker/non-applicability reason; never include local screenshot paths.
-- Follow `~/.agents/skills/k-review/references/pr_review.md` or `~/.agents/skills/k-review/references/pr_fix.md` for anchoring/placement.
-- Comment examples live in `~/.agents/skills/k-github/references/pr-comments.md`.
-
-## PR creation/body edits
-
-- Load `~/.agents/skills/k-github/references/pr-create.md` before `gh pr create` or any PR body/title edit.
-- It owns draft default, issue linkage, `k-compose-pr` publication packet, screenshot/metadata gates, preflight ledger, and readback comparison.
-
-## Issue creation/body edits
-
-- Load `~/.agents/skills/k-github/references/issue-create.md` before `gh issue create` or any issue body/title edit.
-- It owns `k-compose-issue` publication packet, issue type gate, preflight ledger, relationship mutations, and readback comparison.
-
-## Composition guidance
-
-- Before PR body edits, invoke `k-compose-pr`; before issue body edits, invoke `k-compose-issue`.
-- For repo-specific labels, ownership, reviewer targeting, or PR body rules, load the verified domain overlay first.
-
-## Output
-
-- Before each side effect, restate exact target and action.
-- After each side effect, verify via read-back (`gh`/API) and report URL, identifier, or resulting state.
-- Do not add/modify repo `.github/*` templates unless explicitly asked.
-- Sub-issues API creates real parent-child relationships; use `~/.agents/skills/k-github/references/sub-issues.md`.
+- **PR reviews (pending draft / append / submit):** `~/.agents/skills/k-github/references/pr-reviews.md` —
+  NEVER include `event` in `POST /reviews` create payloads; reconcile current-account pending reviews first.
+- **PR comments & replies:** `~/.agents/skills/k-github/references/pr-comments.md` —
+  use `$'...'` for real newlines (never literal `\n`), clickable full commit URLs, no local screenshot paths, and follow `~/.agents/skills/k-review/references/pr_review.md` or `~/.agents/skills/k-review/references/pr_fix.md` anchoring.
+- **PR create / body or title edit:** invoke `k-compose-pr` + load `~/.agents/skills/k-github/references/pr-create.md`.
+- **Issue create / body or title edit:** invoke `k-compose-issue` + load `~/.agents/skills/k-github/references/issue-create.md`.
+- **UI-related feedback (reviews, comments, replies):** require `ui_evidence_attachments` handoff outside the body, a source-settled note (styles/props/component contract), or a valid blocker/non-applicability reason; NEVER embed local paths.

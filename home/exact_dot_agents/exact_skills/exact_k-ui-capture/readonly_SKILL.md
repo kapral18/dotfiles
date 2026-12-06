@@ -1,82 +1,50 @@
 ---
 name: k-ui-capture
-description: "Use when the user asks to prove UI visual/behavior, audit a diff for capturable changes, or capture/upload pre/post PR screenshots/videos."
+description: "Use when asked to prove UI visual/behavior, audit a diff for capturable changes, or capture/upload PR screenshots or videos."
 ---
 
 # UI Capture
 
-The creation-side live-UI proof skill: verify a **built or changed** UI against its **intended visual, state, or behavior**, capture the before/after screenshots and videos that prove it, and (when asked) upload them to GitHub.
-A review-side live-UI check (base vs head, during `k-review`, only when the user asks) uses the same runtime machinery in the opposite direction;
-this skill proves the built runtime matches its intent. It runs only when the user asks for UI proof or capture.
+Creation-side live-UI proof: verify a **built or changed** UI against its **intended visual, state, or behavior**, capture proof screenshots/videos, and (when asked) upload them to GitHub.
+Runs **only** when the user asks for UI proof or capture.
 
-The mechanics live in one shared contract — load `~/.agents/skills/k-ui-capture/references/proof-mode.md` and follow it end to end:
-caller inputs, applicability, the head-only model, proof capture, and the exact return shape.
-`k-build`'s live-UI checks and `k-compose-pr`'s publication packet load that reference directly;
-this entrypoint owns routing and the two direct entries below.
+Shared contracts (loaded when their step applies):
+
+- Core proof mechanics: `~/.agents/skills/k-ui-capture/references/proof-mode.md` (also loaded directly by `k-build` and `k-compose-pr`)
+- Runtime targets, Playwriter preflight, readiness, data/setup ladder: `~/.agents/skills/k-review/references/live-ui-runtime.md`
+- Video recording: `~/.agents/skills/k-playwriter/references/video-recording.md` (load in full before recording)
+- Pre-upload QA, browser-assisted upload, markdown embeds: `~/.agents/skills/k-github/references/attachments.md`
+
+Out of scope: reviewing PRs/regressions (`~/.agents/skills/k-review/SKILL.md`), changes with no UI/runtime surface (skip), generic browser automation (`~/.agents/skills/k-playwriter/SKILL.md`).
 
 ## Non-Skippable Publication Gate
 
 Before any upload or PR/issue body/comment edit:
 
 1. Load `~/.agents/skills/k-ui-capture/references/proof-mode.md`.
-2. Produce the proof-mode return shape through `claim_map`.
-3. Proceed only when the target publication text has zero unmapped behavior claims.
+2. Produce its full return shape through `claim_map`.
+3. Proceed only with zero unmapped behavior claims in the target publication text.
 
-When the proof-mode return shape is missing, return `upload_status: skipped` or `pending_approval` and leave PR/issue body/comment media unchanged.
-Use only proof-mode captured or reused assets in this flow; classify synthetic clips, test-result clips, and prose caveats as inadequate publication assets.
-
-Other shared cores, loaded when their step applies:
-
-- runtime targets, Playwriter preflight, readiness, data/setup ladder: loaded by the proof-mode contract via `~/.agents/skills/k-review/references/live-ui-runtime.md`
-- video recording mechanics: before recording, load and follow `~/.agents/skills/k-playwriter/references/video-recording.md` in full
-- pre-upload QA, browser-assisted upload, and markdown embedding rules: `~/.agents/skills/k-github/references/attachments.md`
-
-## Out of scope (use the named alternative)
-
-- reviewing an existing PR or someone else's changes, or hunting regressions:
-  `~/.agents/skills/k-review/SKILL.md`
-- a change with no UI/runtime surface: there is no UI proof to capture — skip
-- generic browser automation with no intended UI state/behavior to check against: `~/.agents/skills/k-playwriter/SKILL.md` directly
+Without the proof-mode return shape, return `upload_status: skipped` or `pending_approval` and leave PR/issue media unchanged.
+Accept only proof-mode captured or reused assets — synthetic clips, test-result clips, and prose caveats are inadequate publication assets.
 
 ## Entry selection
 
-Pick exactly one entry from what the request supplies:
+- **Direct verify** (user names target and intended visual/behavior): skip Steps 1–2;
+  run Steps 3–5 with the user's description as oracle (upload only when asked).
+- **Diff audit** (discover and prove UI changes in a diff/PR): run Steps 1–5 in order.
 
-- **Direct verify** — the user names the target and intended visual/behavior ("verify this UI and screenshot it").
-  Skip the audit: run the proof-mode contract with the user's described target as the oracle. Steps 3-5 apply; upload only when asked.
-- **Diff audit** — the user wants UI changes discovered and proven ("capture media proof for this diff/PR"). Run steps 1-5 in order.
+## Workflow
 
-## Steps 1–2 — Audit the diff and assemble capture inputs
-
-For the Diff audit entry, before inspecting the diff or assembling its capture inputs, read and follow `~/.agents/skills/k-ui-capture/references/diff-audit.md` in full.
-Follow both completion criteria before Step 3. The Direct verify entry skips these steps as specified above.
-
-## Step 3 — Reuse check against published PR proof
-
-When the target PR already exists, run the proof-mode contract's Existing published proof gate in full before any capture.
-Carry reused URLs forward; route all other inventory items to Step 4. Skip this step when no PR exists yet.
-
-Completion criterion: every inventory item is classified `reused` with its existing URLs or routed to capture with the adequacy/staleness evidence.
-
-## Step 4 — Capture via the proof-mode contract
-
-Load `~/.agents/skills/k-ui-capture/references/proof-mode.md` and run it inline per item routed from Step 3.
-It captures each item's proof set in the media type its inventory classification requires and returns the manifest.
-For before/after pairs, its base-runtime exception covers capturing `before` presentation artifacts on the base branch.
-
-Completion criterion: every routed item has a `met`/`unmet`/`blocked` verdict and manifest entries from the proof-mode contract.
-
-## Step 5 — Gated upload and markdown
-
-Before preparing an upload or embed markdown, read and follow `~/.agents/skills/k-ui-capture/references/upload-and-markdown.md` in full.
-Upload only when asked and explicitly approved or covered by a workflow-defined approval packet;
-otherwise return local manifest paths with `pending_approval`/`skipped`.
+- **Steps 1–2 (Diff audit only):** read and follow `~/.agents/skills/k-ui-capture/references/diff-audit.md` in full before Step 3.
+- **Step 3 — Reuse check (existing PR only):** run the Existing published proof gate in `~/.agents/skills/k-ui-capture/references/proof-mode.md` before capturing.
+  Classify every item `reused` (existing URLs) or route to Step 4 with adequacy/staleness evidence.
+- **Step 4 — Capture:** run `~/.agents/skills/k-ui-capture/references/proof-mode.md` inline per routed item (its base-runtime exception covers `before` presentation artifacts).
+  Done when every routed item has `met`/`unmet`/`blocked` + manifest entries.
+- **Step 5 — Gated upload & markdown:** read and follow `~/.agents/skills/k-ui-capture/references/upload-and-markdown.md` in full.
+  Upload only when explicitly approved or covered by a workflow approval packet;
+  otherwise return local paths with `pending_approval`/`skipped`.
 
 ## Deliverable
 
-- `audit_summary`: capture items with classification and frame (`baseline` / `intra-change` / head-only), plus excluded files (diff-audit entry only)
-- `proof_reuse`: per item, `reused` with existing URLs or the staleness evidence routing it to capture
-- `capture_manifest`: the proof-mode manifest(s) and verdicts
-- `claim_map`: every embed claim → inventory item → asset, or `n/a` when no embed drafted
-- `upload_status`: `uploaded` with asset URLs, `pending_approval` with local paths, or `skipped`
-- `markdown_snippet`: the final embed block, when uploaded
+`audit_summary` (diff-audit only: items, classification, frame `baseline` | `intra-change` | `head-only`, excluded files), `proof_reuse`, `capture_manifest`, `claim_map` (every embed claim → item → asset, or `n/a`), `upload_status` (`uploaded` with URLs | `pending_approval` with local paths | `skipped`), `markdown_snippet` (when uploaded).

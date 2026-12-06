@@ -106,7 +106,12 @@ GATES: tuple[Gate, ...] = (
     Gate(
         name="verify-agent-file-sizes",
         argv=("python3", "scripts/verify_agent_file_sizes.py"),
-        prefixes=("home/exact_dot_agents/", "home/readonly_AGENTS.md", "scripts/verify_agent_file_sizes.py"),
+        prefixes=(
+            "home/exact_dot_agents/",
+            "home/readonly_AGENTS.md",
+            "home/.chezmoitemplates/reviewer-prompt.md",
+            "scripts/verify_agent_file_sizes.py",
+        ),
     ),
 )
 
@@ -333,7 +338,9 @@ TEST_RULES: tuple[TestRule, ...] = (
     ),
     TestRule(prefixes=(".githooks/pre-commit", "bin/fmt", "bin/check"), tests=("test_pre_commit.py",)),
     TestRule(
-        prefixes=("scripts/check.py", "scripts/test_runner.py", "Makefile", "AGENTS.md"), tests=("test_check.py",)
+        prefixes=("scripts/check.py", "scripts/test_runner.py", "Makefile", "AGENTS.md"),
+        tests=("test_check.py",),
+        globs=("/scripts/test_*.py", "/scripts/tests/test_*.py"),
     ),
     TestRule(
         prefixes=(
@@ -419,7 +426,6 @@ EXTRA_TESTS: tuple[ExtraTest, ...] = (
             "home/dot_claude/exact_guards/",
             "home/exact_lib/exact_,task/guards.py",
             "home/exact_lib/exact_,task/main.py",
-            ".claude/hooks/",
         ),
     ),
     ExtraTest(
@@ -510,8 +516,7 @@ def _convention_tests(path: str, repo: Path) -> tuple[str, ...]:
             if name.startswith(prefix):
                 name = name[len(prefix) :]
                 break
-        if name.startswith(","):
-            name = name[1:]
+        name = name.removeprefix(",")
         stem = name.split(".")[0].replace("-", "_")
         candidate = f"tests/test_{stem}.py"
         if (repo / "scripts" / candidate).is_file():
@@ -684,7 +689,7 @@ def _child_env(env: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def _run_capture(argv: tuple[str, ...], *, cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str, str]:
-    result = subprocess.run(argv, cwd=str(cwd), env=_child_env(env), capture_output=True, text=True)
+    result = subprocess.run(argv, check=False, cwd=str(cwd), env=_child_env(env), capture_output=True, text=True)
     return result.returncode, result.stdout, result.stderr
 
 

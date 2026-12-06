@@ -5,73 +5,32 @@ description: "Use when drafting GitHub issue title/body or publication packet; n
 
 # Compose Issue
 
-Use when:
+Produce an issue title/body draft and publication packet only — NO `gh` mutations (read-only `gh`/API allowed to read referenced context).
+Route creation/edits to `~/.agents/skills/k-github/SKILL.md`.
+Load a verified repo/org domain overlay (never guessed) for environment fields and repo-specific policy.
 
-- the user wants an issue title/body draft or issue publication packet only (no `gh` side effects)
-- `~/.agents/skills/k-github/SKILL.md` needs issue text before creating/editing an issue
+## Workflow
 
-Scope:
+1. For any referenced PR, issue, comment, thread, URL, or media, complete GitHub Context Intake (`~/.agents/skills/k-review/references/pr_common.md`).
+   For contested/historical/precedent context, run Ambient Topic Exploration (`~/.agents/skills/k-review/references/pr_context_audits.md`).
+2. Load `~/.agents/skills/k-communication/SKILL.md` before drafting (draft-only requests are still publication text).
+3. Extract verified problem statement, expected behavior, actual behavior, and numbered portable repro steps.
+   Include only material logs/screenshots (redact secrets).
+4. Sanitize public text: use portable terms (`local app`, `http://localhost:<port>`, `a user with only <privilege>`);
+   strip private hostnames, local domains, `/tmp/...`, `$HOME` paths, browser session IDs, local usernames (unless explicitly part of setup instructions), and session artifacts (`k-communication`).
+5. If creation is in scope, check `gh issue create --help` for `--type name` and fetch actual repo issue types before picking:
+   - `Bug`: verified unexpected behavior, regression, crash, broken UI, wrong output, failing workflow.
+   - `Enhancement`: feature request, improvement, new functionality.
+   - `Task` / `Meta` / `Epic` / planning types: explicit user/domain evidence required.
+   - A `bug` label does NOT satisfy the GitHub issue type gate.
+6. Build the issue publication packet (**outside** the issue body; NEVER hand off to `k-github` if any required field is missing or `blocked`):
+   - `issue_type`: exact type, source evidence, `status: approved_to_apply | pending_approval | not_applicable | blocked` (required when repo exposes issue types).
+   - `metadata`: labels/assignees/milestone/projects, evidence, `status: none | not_applicable | approved_to_apply | applied | deferred | pending_approval`.
+   - `relationships`: parent/sub-issue links, linked issues/PRs, status.
+   - `duplicate_check`: queries run, hits read, verdict.
+   - `intake`: full references read, skipped + reasons, contribution.
 
-- produces an issue title/body draft and issue publication packet only
-- do not create issues via `gh` here; use `~/.agents/skills/k-github/SKILL.md` for GitHub side effects
-- read-only `gh`/GitHub API use is allowed only to resolve and fully read PR/issue/comment/media references needed for the draft
-
-Do not use:
-
-- user wants to create/edit the issue in GitHub: `~/.agents/skills/k-github/SKILL.md`
-
-Repo/org-specific overlays:
-
-- A domain overlay is a repo/org-specific skill selected from the verified target repo/org, not guessed from wording.
-  It layers repo-specific issue body policy onto this generic composer.
-- The overlay decides environment fields and repo-specific issue details. This skill stays the generic issue body composer.
-
-First actions:
-
-1. If the problem statement, repro, logs, screenshots, or notes reference any PR, issue, comment, thread, asset, URL, or media, run the GitHub Context Intake + Reference Resolution gate.
-   The gate lives in `~/.agents/skills/k-review/references/pr_common.md`; complete it before summarizing.
-2. If the issue body needs contested, historical, product, or team-precedent context not settled by direct references, run Ambient Topic Exploration.
-   That workflow lives in `~/.agents/skills/k-review/references/pr_context_audits.md`.
-3. Load `~/.agents/skills/k-communication/SKILL.md` before drafting the title/body; a draft-only request is still publication text.
-4. Identify the problem statement, expected behavior, actual behavior, and reproduction from verified evidence.
-5. Keep repro steps concrete and ordered.
-6. Convert local-only observations into portable repro steps.
-   Do not paste session-specific URLs, machine hostnames, temp paths, workspace paths, browser automation session names, or local usernames into public issue text unless the issue explicitly instructs how to create them.
-7. If logs/screenshots are referenced, include only what materially helps and redact secrets.
-8. If issue creation is in scope, verify `gh issue create --help` support for `--type name`.
-   If the target repo exposes GitHub issue types, read the actual type names before choosing one.
-9. Build the issue publication packet.
-   This is the single handoff gate to `k-github`; do not hand off while any required field is missing or `blocked`. Required fields:
-
-- `issue_type`: exact GitHub issue type, source evidence, and `status: approved_to_apply | pending_approval | not_applicable | blocked`.
-  When the target repo supports GitHub issue types, this field is required; labels do not satisfy it.
-- `metadata`: labels, assignees, milestone, projects, source evidence, and `status: none | not_applicable | approved_to_apply | applied | deferred | pending_approval`.
-- `relationships`: parent issue/sub-issue links, linked issues/PRs, and status.
-- `duplicate_check`: queries run, hits read, and duplicate verdict.
-- `intake`: full references read, skipped references with reasons, and what each contributed.
-  Completion criterion: the packet is complete, or the composition is blocked with exact missing fields.
-
-Rules:
-
-- Prefer numbered repro steps.
-- public issue text must be portable for other maintainers:
-  - use generic terms like `local app`, `http://localhost:<port>`, `a user with only <privilege>`, or explicit setup steps
-  - include private hostnames, non-standard local domains, `/tmp/...`, absolute `$HOME` paths, Playwriter/session IDs, or one-off local account names only when the issue explicitly instructs how to create them
-  - strip agentic-session artifacts (SOP references, skill/agent/packet names, `Compatibility impact:` lines, spec paths, ledger references) per `~/.agents/skills/k-communication/SKILL.md` before returning the draft
-- GitHub issue type:
-  - pick from the repo's actual issue types, not labels or memory
-  - `Bug` is appropriate for verified unexpected behavior, regressions, crashes, broken UI, incorrect output, or failing existing workflows
-  - `Enhancement` is appropriate for feature requests, improvements, and new functionality
-  - `Task`, `Meta`, `Epic`, and other planning types require explicit user/domain evidence
-  - apply a `bug` label only when the repo uses it for triage; a label does not satisfy the GitHub issue type gate
-
-Output:
-
-- Return the issue title/body draft and the issue publication packet.
-- If crucial repro or environment detail is missing, call it out explicitly rather than guessing.
-- When handing the draft to `k-github` for issue creation/editing, include the packet outside the issue body so the GitHub skill can build its publication preflight.
-
-## General template
+Flag missing crucial repro/environment detail explicitly instead of guessing.
 
 ```markdown
 ## Problem

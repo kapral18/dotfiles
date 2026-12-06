@@ -1,17 +1,14 @@
 # Live Artifact Overlay
 
-The live overlay mode injects the same feedback idea into an already-open real page through Playwriter. It does not iframe the target app.
-It adds a namespaced Shadow DOM dock, intercepts page clicks while capture is active, has a pause/resume button for normal app use, and can be removed without changing app source.
-Live feedback captures minimal DOM context: URL, title, selector, role/label, compact text or selection, bounding rect, ancestor hints, and Cmd-click/Ctrl-click multi-target arrays.
+Injects a namespaced Shadow DOM feedback dock directly into an already-open local/dev page via Playwriter (no iframe, no app source edits).
+Captures URL, title, selector, role/label, compact text/selection, bounding rect, ancestor hints, and Cmd/Ctrl-click multi-target arrays.
 
-## Live Overlay Workflow
+## Workflow
 
-1. Load and follow the Playwriter skill first; live overlay injection depends on a real browser page.
-2. Navigate or attach to the target page with Playwriter and verify it is the intended local/dev target.
-3. Run `,artifact live script <name>` and inject the returned JavaScript into the Playwriter page with `page.evaluate`.
-4. Tell the user the overlay is armed.
-   Capture mode intercepts page clicks; use the overlay's Pause button when normal page interaction is needed.
-5. Keep `,artifact poll <name>` running. Apply returned feedback batches as usual, using the live context fields when they are present.
-6. If a strict page CSP blocks posting to the local artifact server, retrieve retained batches with `window.__agentArtifactLiveOverlay.drain()` through Playwriter.
-   Report the blocker/fallback.
-7. Remove the overlay with its Remove button, or call `window.__agentArtifactLiveOverlay.destroy()` from Playwriter.
+1. Load `~/.agents/skills/k-playwriter/SKILL.md` first.
+2. Attach/navigate to the page and verify it is the intended local/dev target.
+3. Run `,artifact live script <name>` and inject via `page.evaluate`.
+4. Tell the user the overlay is armed (capture intercepts clicks; Pause resumes normal app interaction).
+5. Run `,artifact poll <name>` and apply returned feedback batches using the live context fields.
+6. Strict page CSP blocking posts to the local server → drain retained batches with `window.__agentArtifactLiveOverlay.drain()` via Playwriter and report the fallback.
+7. Remove via the overlay's Remove button or `window.__agentArtifactLiveOverlay.destroy()`.

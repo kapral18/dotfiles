@@ -33,6 +33,7 @@ class SemLauncherTests(unittest.TestCase):
             sem.chmod(0o755)
             result = subprocess.run(
                 ["/bin/sh", str(LAUNCHER), "diff", "--", "path with spaces"],
+                check=False,
                 env={
                     "PATH": str(bindir),
                     "HOME": str(root),
@@ -52,6 +53,55 @@ class SemLauncherTests(unittest.TestCase):
             actual["privacy"],
             {"DO_NOT_TRACK": "1", "SEM_NO_TELEMETRY": "1", "SEM_NO_UPDATE_CHECK": "1", "SEM_NO_NETWORK": "1"},
         )
+
+    def test_SHOULD_refuse_disabled_subcommands_before_invoking_sem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = root / "bin"
+            bindir.mkdir()
+            brew = bindir / "brew"
+            brew.write_text(f'#!/bin/sh\nprintf "%s\\n" "{root}"\n')
+            brew.chmod(0o755)
+            marker = root / "ran"
+            sem = bindir / "sem"
+            sem.write_text(f'#!/bin/sh\n: > "{marker}"\nprintf "%s\\n" "$*"\n')
+            sem.chmod(0o755)
+            env = {"PATH": str(bindir), "HOME": str(root)}
+            for argv in (
+                ["setup"],
+                ["unsetup"],
+                ["mcp"],
+                ["hook"],
+                ["login"],
+                ["update"],
+                ["telemetry", "on"],
+                ["telemetry", "local"],
+                ["cloud", "enable"],
+                ["cloud", "share"],
+                ["cloud", "login"],
+                ["config", "setup"],
+                ["config", "unsetup"],
+                ["config", "update"],
+                ["config", "telemetry", "on"],
+                ["config", "telemetry", "local"],
+            ):
+                done = subprocess.run(
+                    ["/bin/sh", str(LAUNCHER), *argv], check=False, env=env, capture_output=True, text=True, timeout=5
+                )
+                self.assertEqual(done.returncode, 2, f"{argv}: {done.stderr}")
+                self.assertFalse(marker.exists(), f"{argv} executed sem")
+            for argv in (
+                ["telemetry", "off"],
+                ["telemetry", "preview"],
+                ["config", "telemetry", "off"],
+                ["config", "stats"],
+                ["cloud", "disable"],
+                ["cloud", "--help"],
+            ):
+                done = subprocess.run(
+                    ["/bin/sh", str(LAUNCHER), *argv], check=False, env=env, capture_output=True, text=True, timeout=5
+                )
+                self.assertEqual(done.returncode, 0, f"{argv}: {done.stderr}")
 
 
 if __name__ == "__main__":

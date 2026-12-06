@@ -3,94 +3,28 @@ name: k-worktrees
 description: "Use for worktrees with ,w or ,gh-worktree: create, switch, open, list, prune, remove, PR checkout."
 ---
 
-# ,w Worktree Skill (Worktrees + herdr workspaces)
+# Worktrees (`,w` and `,gh-worktree`)
 
-Primary goal:
+Route elsewhere: PR reviews (`~/.agents/skills/k-review/SKILL.md`), GitHub side effects (`~/.agents/skills/k-github/SKILL.md`), non-worktree git (`~/.agents/skills/k-git/SKILL.md`).
 
-- manage local git worktrees using the user's `,w` CLI instead of raw `git worktree` commands.
-  - keep command boundaries explicit: `,gh-worktree` handles repo routing/bootstrap;
-    `,w` handles worktree operations inside a resolved repo.
+## Non-negotiables
 
-Do not use:
+- NEVER create or switch worktrees unless explicitly requested.
+- Use `,gh-worktree` (cross-repo GitHub routing/bootstrap) or `,w` (in-repo worktree ops) instead of raw `git worktree`.
+- Do not pass `--focus` or focus herdr workspaces unless the user asks to focus them.
 
-- PR review feedback: `~/.agents/skills/k-review/SKILL.md`
-- GitHub side effects (posting comments/reviews, creating PRs/issues): `~/.agents/skills/k-github/SKILL.md`
-- pure git operations unrelated to worktrees (commit/rebase/push): `~/.agents/skills/k-git/SKILL.md`
+## Entrypoints (run `--help` for full flags)
 
-First actions:
+- **Cross-repo / URL / PR / issue bootstrap:**
+  - `,gh-worktree pr <owner/repo> <pr_number> [--focus] [--quiet] [--repo-path <path>]`
+  - `,gh-worktree issue <owner/repo> <issue_number> --branch <base-name> [--focus] [--quiet] [--repo-path <path>]` (always pass `--branch` in non-interactive agent runs)
+- **Already inside target repo:**
+  - PR: `,w prs <pr_number|pr_url>`
+  - Issue: `,w issue -b <base-name> <issue_number>`
+  - Branch: `,w add <branch_name> [base_branch]`
+  - Other: `,w ls`, `,w switch [query...]`, `,w open <branch|path>`, `,w prune`, `,w doctor`, `,w remove`
+- **"Current PR / issue":** resolve via `,gh-prw --number` or `,gh-issuew --number` (plus `gh repo view --json nameWithOwner --jq '.nameWithOwner'` for cross-repo `,gh-worktree`).
 
-1. Resolve whether the user wants create, switch, list, prune, remove, or PR/ issue checkout.
-2. If the user says "current PR" or "current issue", resolve that identifier first via `,gh-prw` or `,gh-issuew`.
-3. Choose the entrypoint:
-   - if the ask starts from a GitHub PR/issue, repo slug, URL, or may require local repo resolution/bootstrap -> use `,gh-worktree`
-   - for GitHub issue worktrees in non-interactive agent contexts -> use `,gh-worktree issue <owner/repo> <issue_number> --branch <branch-base-name>`
-   - if repo is already resolved/current and the ask is a direct in-repo worktree op -> use `,w`
-4. Prefer the matching `,gh-worktree` / `,w` subcommand instead of building the flow from raw `git worktree` commands.
+## Output
 
-Non-negotiables:
-
-- do not create/switch worktrees unless the user explicitly asked for it
-- prefer `,w` subcommands over `git worktree`
-- do not focus herdr workspaces unless the user asked to focus them
-
-Common patterns:
-
-- Cross-repo GitHub entrypoint (shared with picker/gh-dash flows):
-  - `,gh-worktree pr <owner/repo> <pr_number> [--focus] [--quiet]`
-  - `,gh-worktree issue <owner/repo> <issue_number> [--focus] [--quiet] [--branch <name>]`
-  - in non-interactive agent contexts, use `,gh-worktree issue ... --branch <name>` for GitHub issues by default
-  - use `--repo-path` when you already have a repo path hint from tooling output
-
-- Create a worktree for a PR (non-interactive):
-  - `,w prs <pr_number>`
-  - `,w prs <pr_url>`
-  - "current PR" -> `,gh-prw --number` then `,w prs <number>`
-
-- Create an issue worktree:
-  - GitHub issue from agent context -> `,gh-worktree issue <owner/repo> <issue_number> --branch <branch-base-name>`
-  - already inside the correct repo -> `,w issue -b <branch-base-name> <issue_number>`
-  - "current issue" -> `,gh-issuew --number` plus repo resolution, then `,gh-worktree issue <owner/repo> <number> --branch <branch-base-name>`
-
-- Create a worktree for a branch:
-  - `,w add <branch_name> [base_branch]`
-
-- List worktrees:
-  - `,w ls`
-
-- Switch between worktree workspaces:
-  - `,w switch [query...]`
-
-- Focus an existing worktree session by branch/path:
-  - `,w open <branch|path>`
-
-- Hygiene:
-  - `,w prune`
-  - `,w doctor`
-  - `,w remove`
-
-Examples:
-
-```bash
-# Create a PR worktree (no workspace focus by default):
-,w prs 252693
-
-# Create and focus the herdr workspace (only when asked):
-,w prs --focus 252693
-
-# "Current PR" -> worktree:
-pr="$(,gh-prw --number)"
-,w prs "$pr"
-
-# "Current issue" -> worktree:
-repo="$(gh repo view --json nameWithOwner --jq '.nameWithOwner')"
-issue="$(,gh-issuew --number)"
-,gh-worktree issue "$repo" "$issue" --branch feat/my-change
-
-# Switch to another worktree session:
-,w switch my-feature
-```
-
-Output:
-
-- Report the resulting worktree path/branch and whether workspace focus changed.
-- For prune/remove flows, state exactly what was removed.
+Report the resulting worktree path/branch, whether workspace focus changed, and (for prune/remove) exactly what was removed.

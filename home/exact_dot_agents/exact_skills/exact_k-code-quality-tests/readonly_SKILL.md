@@ -5,66 +5,30 @@ description: "Use when adding, editing, reviewing, or debugging tests or test pl
 
 # Test Code Quality
 
-Use this for test and verification code. Writing tests does not expand implementation scope.
+Apply `~/AGENTS.md` §3 step 3 (minimum sufficient test protection; writing tests does not expand implementation scope).
 
-## Minimum sufficient test protection
+- Name the protected outcome or reachable failure, consequence, and independent oracle before adding a test;
+  a change or absent coverage alone does not require one (zero added tests is valid when justified).
+- Reuse/simplify existing tests before adding cases; consolidate or remove redundant, superseded, or implementation-pinning tests and unused scaffolding in scope (incl. absorbed prototype behavior).
+- When fixtures, mocks, or assertions repeatedly need repairs while product behavior is unchanged, simplify or remove them instead of extending repairs.
+  NEVER delete a failing test to conceal a confirmed product defect.
+- NEVER add tests to justify a test-only helper or pin prose/wording, trivial wiring, incidental structure, or self-authored mock behavior.
 
-Apply `~/AGENTS.md` §3's test-value rule: prefer fewer tests, including none when protection does not justify maintenance.
-New or changed behavior alone does not require a new test; missing coverage alone is not a completion gap.
-Reuse or simplify existing tests before adding cases.
-When fixtures, mocks or assertions keep needing repairs while required product behavior is unchanged,
-simplify or remove the tests and their unused scaffolding instead of extending the repair chain.
-Judge absorbed prototype behavior by the same rule.
-Name the protected outcome or reachable failure, consequence and independent oracle;
-branches, fields and coverage percentages are not case quotas.
-Do not add tests merely to pin prose/comment wording, trivial wiring, incidental implementation structure or self-authored mock behavior.
-Never add a test to justify a helper created only for tests.
-In the changed scope, consolidate or remove redundant, superseded or implementation-pinning tests and unused fixtures.
-Keep protection that earns its maintenance cost; never remove a failing test to conceal a confirmed product defect.
+## References (load before the matching step)
 
-## References
+- Choosing cases / judging coverage: `~/.agents/skills/k-code-quality-tests/references/case-selection.md`
+- Writing / reviewing test bodies: `~/.agents/skills/k-code-quality-tests/references/test-anatomy.md`
+- Mocks, stubs, fakes, interaction assertions, internal seams: `~/.agents/skills/k-code-quality-tests/references/test-doubles.md`
 
-- Before choosing which cases to write or judging a suite's coverage, load `~/.agents/skills/k-code-quality-tests/references/case-selection.md`.
-- Before writing or reviewing a test body (structure, setup, expectations, test data), load `~/.agents/skills/k-code-quality-tests/references/test-anatomy.md`.
-- Before adding or reviewing mocks, stubs, fakes, interaction verification, or tests of non-public code, load `~/.agents/skills/k-code-quality-tests/references/test-doubles.md`.
+## Core rules
 
-## Before Writing
-
-- Search for an existing test file for the unit and read it in full; add cases there instead of creating a parallel file.
-- Without one, read two or three neighboring test files.
-- Reuse the project's assertion library, test-data factories, base fixtures, and setup style.
-- Add only missing material protection; no automatic case per branch, boundary, field or error variant.
-- Read the types the unit takes, returns, and constructs, so test data uses the real constructors or factories, required fields, and allowed values.
-
-## Test Shape
-
-- Name tests by their condition and observable outcome using the project's framework and naming conventions.
-- Extend an existing public-behavior test before creating another test or fixture when that supplies the missing protection.
-- Keep tests focused on observable behavior, not implementation trivia.
-- Cover the boundary or regression that would fail without the change.
-- Prefer small fixtures that make the behavior obvious.
-
-## Determinism
-
-- Use sleeps, real network calls, current-time dependencies, or order-sensitive assertions only when the behavior under test requires them.
-- Use local fakes/mocks only where they simplify the observable behavior; keep the unit under test real so it proves itself against something independent.
-- Make failure output actionable: the assertion should reveal what behavior changed.
-
-## Oracles
-
-- Derive expectations from an oracle independent of the code under test: the consuming system, the upstream spec, or a fixed contract.
-- A test that restates generated/spec-derived data as its own expectation only pins current content; it cannot catch invalid content.
-  Asserting a suggestion/definition list equals itself proves nothing about whether the suggested values are valid.
-- For artifact-producing changes (suggestion lists, codegen output, definitions, config), verify acceptance against the real consumer's source or contract:
-  cite the code or spec that accepts each emitted form (`~/AGENTS.md` §3 step 4).
-- For stateful behavior, select transitions that distinguish the concrete material failure and necessary preserved behavior.
-  A sequence may share one test; do not enumerate every possible transition.
-
-## Validation
-
-Prepare focused cases with the change; run each planned check once on the finished change.
-Use an independent oracle and intended/preserved cases. Do not claim mutation coverage from a green run alone.
-Optional mutation experiments for high-risk criteria must establish the control, actual mutation, and restoration, without modifying unrelated work.
-Async tests should await the real completion signal rather than arbitrary tick counts. Name the actual worktree/snapshot under test.
-Report failed and skipped checks honestly.
-Do not add golden files that merely pin wording or generated data against itself.
+- Read the full existing test file first (else 2–3 neighbors) and extend it instead of creating a parallel file;
+  reuse local assertions, factories, real types/constructors, and setup style.
+- **Determinism:** use sleeps, real network, wall-clock dependencies, or order-sensitive assertions only when required by the behavior under test; await real completion signals instead of arbitrary ticks.
+  Keep assertions actionable.
+- **Independent oracles:** derive expectations from the consuming system, upstream spec, or fixed contract —
+  never from the generated/spec data against itself (no self-referential golden files).
+  For artifact-producing changes (codegen, definitions, configs), verify acceptance against the real consumer's source/contract (`~/AGENTS.md` §3 step 4).
+- **Validation:** run each planned check once on the finished change.
+  Do not claim mutation coverage from a green run alone; optional high-risk mutation checks must establish control, mutation, and restoration without touching unrelated work.
+  Name the snapshot under test.

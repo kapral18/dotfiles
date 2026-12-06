@@ -1,80 +1,44 @@
 # GitHub PR Comments — Posting Examples
 
-Reference for the `k-github` skill.
-Load when posting inline, file-level, reply, or PR-timeline comments outside the draft-review batch flow.
+For comments outside the draft-review batch flow.
+Formatting rules: use `$'...'` for real newlines (never literal `\n`); expand short commit hashes to full clickable GitHub URLs (`https://github.com/OWNER/REPO/commit/FULL_SHA` or `/pull/NUM/commits/FULL_SHA`); add soft closes like `Wdyt` only when style fits; anchor per `~/.agents/skills/k-review/references/pr_review.md` or `~/.agents/skills/k-review/references/pr_fix.md`; never embed local screenshot paths.
 
-- Use bash/zsh `$'...'` so `\n` becomes real line breaks. Do NOT send literal `\n`.
-- Add a soft close such as `Wdyt` only when the review style calls for it.
-- **Commit references in comment bodies must be clickable links, never bare hashes or backtick-wrapped hashes.**
-  Use the full GitHub URL: `https://github.com/OWNER/REPO/commit/FULL_SHA` (or `/pull/NUM/commits/FULL_SHA` for PR commits).
-  Resolve `OWNER/REPO` from the current repo and expand short hashes to full SHA before linking.
-- Follow the relevant PR review mode for anchoring and comment placement:
-  - `~/.agents/skills/k-review/references/pr_review.md`
-  - `~/.agents/skills/k-review/references/pr_fix.md`
-- For UI-related comments, replies, or PR-level feedback, require screenshot handoff evidence outside the body, a source-settled note (styles, props, component contract), or a valid blocker/non-applicability reason.
-  Never put local screenshot paths in GitHub comment, reply, review, or PR-level bodies.
-
-## Inline review comment (line or range; supports GitHub suggestion blocks)
+## Inline review comment (supports `suggestion` blocks)
 
 ````bash
 gh api repos/OWNER/REPO/pulls/NUM/comments \
   -f body=$'Text.\n\n```suggestion\ncode\n```' \
-  -f commit_id=SHA -f path=FILE -f side=RIGHT -f line=LINE
+  -f commit_id=SHA -f path=FILE -f side=RIGHT -F line=LINE
+# Multi-line: add -F start_line=START -f start_side=RIGHT
 ````
 
-For multi-line, add: `-f start_line=START -f start_side=RIGHT`.
-
-## File-level review comment (file-scoped, immediately visible)
+## File-level comment (immediately visible)
 
 ```bash
-gh api repos/OWNER/REPO/pulls/NUM/comments \
-  -f body=$'Text.' \
-  -f commit_id=SHA -f path=FILE -f subject_type=file
+gh api repos/OWNER/REPO/pulls/NUM/comments -f body=$'Text.' -f commit_id=SHA -f path=FILE -f subject_type=file
 ```
 
-## Reply in an existing review thread (no quote reply)
+## Threaded reply (NOT `/replies` — returns 404)
 
 ```bash
-# Threaded replies are represented as regular PR review comments with `in_reply_to_id`,
-# and there is no working `/pulls/comments/{comment_id}/replies` endpoint here (404).
-#
-# Use the PR review comment create endpoint with `in_reply_to`:
-gh api repos/OWNER/REPO/pulls/NUM/comments \
-  -f body=$'Text.' \
-  -F in_reply_to=COMMENT_ID
+gh api repos/OWNER/REPO/pulls/NUM/comments -f body=$'Text.' -F in_reply_to=COMMENT_ID
 ```
 
-Notes:
+- Request field is integer `in_reply_to` (response field is `in_reply_to_id` — passing `in_reply_to_id` may post a top-level comment).
+- Always pass `-X GET` when adding `-f`/`-F` query params to GET calls (otherwise `gh` defaults to POST).
+  Avoid unquoted `?ref=...` in zsh (`gh api -X GET repos/OWNER/REPO/contents/PATH -F ref=main`).
+- If GitHub rejects `commit_id` as not part of the PR, use the target comment's `commit_id`.
 
-- The request field is `in_reply_to` (integer). The response field is `in_reply_to_id`.
-- Do NOT use `in_reply_to_id` in the request; it may create a new top-level comment instead of a reply.
-- If you need to add query params to a GET `gh api` call, use `-X GET`.
-  In practice, adding `-f` or `-F` without `-X GET` can cause `gh` to hit the POST schema by default.
-- zsh gotcha: avoid unquoted `?ref=...` in endpoints (it can trigger `no matches found`).
-  Prefer: `gh api -X GET repos/OWNER/REPO/contents/PATH -F ref=main`
-- If you _are_ posting an anchored comment that requires `commit_id`, and GitHub rejects it as "commit_id is not part of the pull request", use the `commit_id` from the target review comment you're replying to.
+## Reply to submitted review body (Quote reply)
 
-## Reply to a submitted review body (Quote reply)
+`pullrequestreview-<id>` has no API reply endpoint.
+Post a **new** PR timeline comment opening with a markdown blockquote of the exact sentence(s) answered, or when exact quote fidelity / "quote reply" is requested, drive `Show options` → `Quote reply` via `k-playwriter`.
+NEVER repurpose/edit an unrelated comment.
+Follow `~/.agents/skills/k-communication/SKILL.md` reviewer-reply register (acknowledge, link fix commit, name verification, ask for re-review).
 
-A submitted review's top-level body (`pullrequestreview-<id>`) has no API reply endpoint;
-`in_reply_to` works only for inline review comments. To respond to the review body itself:
-
-- Post a **new** PR timeline comment that opens with a markdown blockquote of the exact sentence(s) being answered, then the reply below the quote.
-  This is the shape GitHub's own **Quote reply** menu action produces; a plain timeline comment without the quote loses the thread context and reads as unrelated.
-- When quote fidelity matters or the user says "quote reply", drive the real UI action via `k-playwriter`:
-  open the review body's `Show options` menu -> `Quote reply`, which prefills the full quoted body; append the reply and post.
-- Never repurpose or edit an unrelated existing comment into a reply.
-- Wording per `~/.agents/skills/k-communication/SKILL.md` (reviewer-reply register):
-  acknowledge, link the fix commit, name the verification, ask for re-review.
-
-## PR-level timeline comment (use sparingly)
+## PR-level timeline comment (sparingly)
 
 ```bash
 gh pr comment NUM -b "<text>"
-```
-
-Or:
-
-```bash
-gh pr review NUM --comment -b "<text>"
+# or: gh pr review NUM --comment -b "<text>"
 ```

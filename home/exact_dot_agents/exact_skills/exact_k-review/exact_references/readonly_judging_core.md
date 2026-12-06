@@ -1,158 +1,78 @@
 # Judging Core (Surface-Agnostic)
 
-Before judging, load `~/.agents/skills/k-review/references/adversarial_stance.md`; reuse it if already loaded in full.
-
-- Mode files and `~/.agents/skills/k-review/references/shared_rules.md` reference this file; do not duplicate these sections elsewhere.
-- Delivery-agnostic: no GitHub or delivery rules.
-- Surfaces needing PR/GitHub-delivery rules layer them via `~/.agents/skills/k-review/references/shared_rules.md`.
+Load `~/.agents/skills/k-review/references/adversarial_stance.md` before judging (reuse if still in context).
+Delivery-agnostic; PR/GitHub rules layer via `~/.agents/skills/k-review/references/shared_rules.md`.
+Do not duplicate these sections elsewhere.
 
 ## Conditional Gate Loading
 
-Before judging each changed path or plan claim, evaluate every trigger below against its evidence and the assigned scope.
-Reference paths below are full deployed paths.
-For every matching gate, load its named reference before applying that gate or clearing the affected surface.
-If applicability is uncertain, inspect the relevant source/plan first; unresolved applicability requires loading the gate, not skipping it.
-An assigned check requiring a gate must load its reference before that check, including direct role entry;
-conditional checks retain their stated triggers.
-Load each reference once while its full text remains in context; apply only the gates whose triggers or assigned checks match.
-After compaction, reopen this index and references needed by the current phase;
-a completed-gate ledger entry is not a replacement for instructions needed by a new or reopened finding.
+Evaluate every gate trigger below against changed paths, plan claims, or assigned checks.
+Load each matching reference once while full text remains in context; apply only matching gates.
+If applicability is uncertain, inspect source/plan first — unresolved applicability requires loading the gate, not skipping it.
+Direct role entry with an assigned check still requires loading its gate reference.
+Reopen after compaction; a completed-gate ledger never substitutes for instructions on a new or reopened finding.
+
+| Gate                                        | Trigger                                                                                                                                                                                                                                                                                             | Reference                                                 |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| State-Machine Verification Gate             | Stateful, parser-like, branch-heavy, or ordered-condition logic (parsers, tokenizers, formatters, routing, retries, permission matrices, multi-flag flow). Apply `~/AGENTS.md` §3 test-value rule separately; missing-test findings need distinct behavioral protection worth its maintenance cost. | `~/.agents/skills/k-review/references/judging_state.md`   |
+| Async-Derived State Gate                    | Conditional, default injection, reset, or visibility gate derived from async sources (promises, callbacks, fetches, subscriptions, lazy init).                                                                                                                                                      | `~/.agents/skills/k-review/references/judging_state.md`   |
+| Context-Divergence Gate                     | Shared path exercised by multiple execution contexts (tier, env, license, tenant, feature flag, role, platform).                                                                                                                                                                                    | `~/.agents/skills/k-review/references/judging_state.md`   |
+| Scale-Behavior Gate                         | Structural: any loop, batch, recursion, query construction, or collection transform on a changed path (regardless of apparent sensitivity).                                                                                                                                                         | `~/.agents/skills/k-review/references/judging_state.md`   |
+| Deletion-Safety Audit                       | Deletes files, exports, symbols, or behavior.                                                                                                                                                                                                                                                       | `~/.agents/skills/k-review/references/judging_change.md`  |
+| Replacement/Migration Parity Gate           | Deletes or stops calling an implementation/test/helper and adds a replacement.                                                                                                                                                                                                                      | `~/.agents/skills/k-review/references/judging_change.md`  |
+| Historical Archaeology Gate                 | Modifies, replaces, or deletes non-trivial logic, guards, conditionals, fallbacks, or legacy code.                                                                                                                                                                                                  | `~/.agents/skills/k-review/references/judging_change.md`  |
+| Semantic-Projection & Sibling-Consumer Gate | Changes how a domain relationship is interpreted, projected, stored, rendered, compared, filtered, or serialized.                                                                                                                                                                                   | `~/.agents/skills/k-review/references/judging_change.md`  |
+| Product-Flow Lens                           | Changes UI components, routes, user-state management, or UI-serving API handlers.                                                                                                                                                                                                                   | `~/.agents/skills/k-review/references/judging_product.md` |
+| Signal-Quality Gate                         | Changes alerting rules, monitoring queries, thresholds, aggregations, telemetry pipelines, or query-generating prompts.                                                                                                                                                                             | `~/.agents/skills/k-review/references/judging_product.md` |
+| Systemic-Risk Checks                        | Changes public API contracts, persisted data, cross-module/package imports, or rolling-deploy behavior.                                                                                                                                                                                             | `~/.agents/skills/k-review/references/judging_product.md` |
 
 ## Truth Validation Framework
 
-Use in every non-trivial review.
+Use in every non-trivial review:
 
-- Treat every claim as a hypothesis until verified.
-- A rationale is also a claim: verify actual runtime/code behavior, not explanations.
-- When irrelevance is a material acceptance claim, use existing evidence or one risk-selected perturbation.
-  Do not generate a mutation experiment for every rationale or repeat an experiment already represented in shared evidence.
-- A static read proves what source says; when keep/drop depends on runtime behavior, decide it from the source of every system involved, contracts, and a local run that ends on its own (`~/AGENTS.md` §3 step 4), or report the candidate unverified.
-- **Diff-boundary tunnel vision is forbidden:** reviewing diff hunks in isolation without inspecting surrounding context, caller trees, and sibling consumers is never justified across any review tier (light, standard, or deep).
-  The diff is the source for what changed (delta) and commentability; full files and caller trees (via local `rg` or symbol lookup) give the ground truth for system behavior.
-- For diffs not proven mechanical-only, reconstruct semantic delta: old/new rule, intended/preserved differences, evidence.
-  Missing/extra/unproven rows are candidates until refuted.
-  Prove mechanical-only with `,sem diff --format json` per `~/.agents/skills/k-sem/SKILL.md`:
-  every change is `renamed`/`moved` or has `structuralChange: false`; a line diff alone does not prove it.
-- Establish base invariants first (`git show <base>:<path>` + local `rg`), then validate PR/branch reality (diff + full file reads).
-- Trace concrete risks across changed contracts: caller/callee disagreement, incorrect test or mock assumptions, partial batch failures, async ordering, inconsistent mappings, and errors silently treated as success.
-  Select boundary and predicate counterexamples for the material risks; do not enumerate mutations for every changed condition.
-- When evaluating a proposed change, use the smallest disposable reproduction under `/tmp`; copy project context there when needed.
-- Reuse existing check results for this snapshot; do not rerun passing checks.
-- Keep an evidence log per comment/thread: base behavior, semantic delta, tests run, observations.
+- Treat every claim and rationale as a hypothesis until verified against actual code/runtime behavior.
+- For material irrelevance claims, use existing evidence or one risk-selected perturbation; do not mutate every rationale.
+- When keep/drop depends on runtime behavior, settle it from source of all involved systems, contracts, and a local run that ends on its own (`~/AGENTS.md` §3 step 4), or report unverified.
+- **No diff-boundary tunnel vision** at any tier (light, standard, deep): the diff gives delta and commentability;
+  full files, caller trees (`rg`/symbol lookup), and sibling consumers give ground truth.
+- Establish base invariants (`git show <base>:<path>` + `rg`) before validating branch/PR reality.
+- For diffs not proven mechanical-only, reconstruct the semantic delta (old/new rule, intended/preserved differences, evidence);
+  missing/extra/unproven rows stay candidates until refuted.
+  Prove mechanical-only only via `,sem diff --format json` (`~/.agents/skills/k-sem/SKILL.md`:
+  every entry `renamed`/`moved` or `structuralChange: false`).
+- Trace concrete risks across changed contracts: caller/callee disagreement, wrong test/mock assumptions, partial batch failures, async ordering, inconsistent mappings, errors treated as success.
+  Pick risk-focused boundary counterexamples, not exhaustive mutations.
+- Use minimal disposable reproductions under `/tmp`.
+  Reuse passing check results on this snapshot; keep a per-comment evidence log (base behavior, semantic delta, checks, observations).
 
 ## Candidate Refutation Ladder (Run Before Reporting Or Acting)
 
-Apply these lenses inside the review itself, not as a second pass over another reviewer's work.
+Apply inside the review (not as a second pass over another reviewer's work).
+A candidate survives only when refutation fails with evidence; default to `undecidable` (not `keep`) when deciding evidence is unreachable.
+Stop at the first decisive step:
 
-A candidate survives only when a genuine refutation attempt fails with evidence.
-Default to `undecidable`, not `keep`, when the deciding evidence is genuinely out of reach.
-Attempt refutation in this order and stop at the first decisive result:
-
-1. **Claim truth:** read the cited code and its callers/callees on the actual diff; does the claimed behavior occur?
-   Construct the explicit trace from initial state and input through the boundary failure to the unhandled state;
-   drop candidates that rest on abstract speculation without a concrete execution path.
-2. **Reachability:** is the claimed path reachable (inputs, flags, permissions)?
-   An unreachable path refutes the severity even when the observation is textually correct. State reachability for every kept finding.
-3. **Severity:** does the evidence support the assigned severity under the definitions below, or a different one?
-   Correct in both directions.
-4. **Proposed fix:** would the fix behave as claimed without introducing a new problem?
-   Compare fix delta with requested delta; broader delta is a candidate, not implementation detail.
-5. **Already covered:** is the concern already handled elsewhere in the diff or base? Cite where.
+1. **Claim truth:** trace initial state and input through the cited diff/callers to the unhandled state; drop abstract speculation.
+2. **Reachability:** verify inputs, flags, and permissions reach the path; state reachability for every kept finding.
+3. **Severity:** verify assigned severity matches definitions below (correct both directions).
+4. **Proposed fix:** verify the fix works without new issues; flag broader-than-requested deltas.
+5. **Already covered:** cite if handled elsewhere in diff or base.
 
 ## Check-Coverage Exemption (Run Before Drafting Findings On A Final Verdict Surface)
 
-Trigger: the output is a final verdict or finding set that checks also gate: PR review, plan review, and an independent reviewer's findings.
-Not triggered: local iterate-and-fix review (`~/.agents/skills/k-review/references/local_changes.md`, `k-light-review`);
-there a covered-class finding is fixed in the same pass, so every class stays in scope.
-
-Evidence is the snapshot's present checks: PR CI checks (`~/.agents/skills/k-review/references/pr_common.md` CI Coverage Gate owns `checks.json`) or complete local check results (`make check`, pre-commit, lint, typecheck, test runs).
-
-- Map each present check to the finding classes it actually runs; do not credit a check from its name alone.
-- Exempt a class only when a present check genuinely covers it: do not report, draft, or block on findings in that class.
-- Keep every other class in scope, including classes whose check is absent, loosened, failed to run, or unverifiable for this snapshot.
-- NEVER exempt a class from an assumed check, a check outside this snapshot, or a review with no check evidence;
-  that review reports `covered=[]`.
-- Plans: exempt only classes the repo's existing checks catch mechanically at implementation (formatting, lint, type errors);
+- **Triggered:** final verdicts or finding sets gated by checks (PR review, plan review, independent reviewer findings).
+- **Not triggered:** local iterate-and-fix reviews (`~/.agents/skills/k-review/references/local_changes.md`, `k-light-review`) where every class is fixed in the same pass.
+- **Evidence:** this snapshot's present checks (`checks.json` via `~/.agents/skills/k-review/references/pr_common.md` CI Coverage Gate, or complete local check output).
+- Map each present check to the classes it actually runs (never credit by name alone).
+  Exempt a class only when genuinely covered: do not report, draft, or block on it.
+  Keep absent, loosened, failed, or unverifiable classes in scope.
+- NEVER exempt from an assumed check, another snapshot, or missing evidence (report `covered=[]`).
+- Plans: exempt only classes existing repo checks catch mechanically (format, lint, types);
   premise, design, feasibility, and gap findings stay in scope.
-- State one line before findings: `CI coverage: covered=[...] -> exempt; in-scope=[...]`.
-
-## State-Machine Verification Gate
-
-Apply to reviewed behavior that is stateful, parser-like, branch-heavy, or dependent on ordered conditions:
-assess correctness from source/contracts and existing checks, and separately enforce minimum sufficient test protection under `~/AGENTS.md` §3.
-A missing-test finding must identify distinct behavioral protection worth its maintenance cost under that rule;
-changed behavior or absent coverage alone is insufficient.
-
-Examples include parsers, tokenizers, formatters, routing/matching logic, retry/workflow loops, permission matrices, compatibility-sensitive branching, multi-flag control flow.
-
-Required reference: `~/.agents/skills/k-review/references/judging_state.md` (matching heading).
-
-## Async-Derived State Gate (Run On Values Resolved Over Time)
-
-Trigger: the diff adds or changes a conditional, default injection, reset, or visibility gate whose predicate derives from an asynchronously-resolved source — promise resolution, readiness callbacks, fetched collections, subscription emissions, lazy initialization.
-
-Required reference: `~/.agents/skills/k-review/references/judging_state.md` (matching heading).
-
-## Context-Divergence Gate (Run On Shared Paths Serving Multiple Contexts)
-
-Trigger: the diff changes a path exercised by more than one execution context —
-deployment tier, environment, license/subscription level, tenant, feature-flag state, user role, or platform.
-
-Required reference: `~/.agents/skills/k-review/references/judging_state.md` (matching heading).
-
-## Scale-Behavior Gate (Run On Collection And Volume Operations)
-
-Trigger: any loop, batch, recursion, query construction, or collection transformation lies on a changed path —
-regardless of whether the diff looks performance-sensitive.
-The trigger is structural, not appearance-based: production volume is invisible in a diff hunk.
-
-Required reference: `~/.agents/skills/k-review/references/judging_state.md` (matching heading).
-
-## Deletion-Safety Audit (Run On Any Removal)
-
-Trigger: the diff deletes files, exports, symbols, or behavior.
-
-Required reference: `~/.agents/skills/k-review/references/judging_change.md` (matching heading).
-
-## Replacement/Migration Parity Gate (Run On Replacements And Test Migrations)
-
-Trigger: the diff deletes or stops using an implementation/test/helper and adds a replacement for the same behavior.
-
-Required reference: `~/.agents/skills/k-review/references/judging_change.md` (matching heading).
-
-## Historical Archaeology Gate (Code Provenance & Evolution)
-
-Trigger: modifying, replacing, or deleting existing non-trivial logic, guards, conditionals, fallback branches, or legacy infrastructure.
-
-Required reference: `~/.agents/skills/k-review/references/judging_change.md` (matching heading).
-
-## Semantic-Projection & Sibling-Consumer Gate
-
-Trigger: semantic delta changes how a domain relationship is interpreted, projected, stored, rendered, compared, filtered, or serialized.
-
-Required reference: `~/.agents/skills/k-review/references/judging_change.md` (matching heading).
-
-## Product-Flow Lens (Run When The Diff Touches User-Facing Flows)
-
-Trigger: the diff changes UI components, routes, user-state management, or API handlers that serve a UI.
-
-Required reference: `~/.agents/skills/k-review/references/judging_product.md` (matching heading).
-
-## Signal-Quality Gate (Run On Alerting/Monitoring/Analytics Logic)
-
-Trigger: the diff changes alerting rules, monitoring queries, thresholds, statistical aggregations, telemetry pipelines, or prompts generating such queries.
-
-Required reference: `~/.agents/skills/k-review/references/judging_product.md` (matching heading).
-
-## Systemic-Risk Checks (Run When The Diff Crosses Module Or Deploy Boundaries)
-
-Trigger: the diff changes public API contracts, persisted data, cross-module/package imports, or behavior that ships through a staged/rolling rollout.
-
-Required reference: `~/.agents/skills/k-review/references/judging_product.md` (matching heading).
+- Emit one line before findings: `CI coverage: covered=[...] -> exempt; in-scope=[...]`.
 
 ## Severity Definitions (Internal Only; Do Not Prefix Comments With These)
 
-- CRITICAL: security vulnerability, data loss/corruption, authz/authn bypass, crash, or unsafe migration.
-- HIGH: user-visible bug, broken invariant, serious performance regression, or high operational risk.
-- MEDIUM: maintainability risk, unclear behavior, an unprotected concrete material failure, or non-trivial tech debt.
-- LOW: small improvements, clarity, naming/style consistency (true nits).
+- `CRITICAL`: security vulnerability, data loss/corruption, authz/authn bypass, crash, or unsafe migration.
+- `HIGH`: user-visible bug, broken invariant, serious performance regression, or high operational risk.
+- `MEDIUM`: maintainability risk, unclear behavior, unprotected concrete material failure, or non-trivial tech debt.
+- `LOW`: small improvements, clarity, naming/style consistency (true nits).

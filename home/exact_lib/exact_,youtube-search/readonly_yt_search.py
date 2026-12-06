@@ -1,3 +1,4 @@
+import http.client
 import json
 import re
 import sys
@@ -38,7 +39,7 @@ def fetch_page(url, data):
         req = urllib.request.Request(url, data=json.dumps(data).encode(), headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=10) as response:
             return json.loads(response.read().decode())
-    except:
+    except (http.client.HTTPException, OSError, TypeError, ValueError):
         return None
 
 
@@ -68,7 +69,7 @@ def extract_continuation(res, is_initial):
             )
             if cont:
                 return cont
-    except:
+    except (AttributeError, IndexError, KeyError, TypeError):
         pass
     return None
 
@@ -88,7 +89,7 @@ def parse_duration_to_seconds(duration_str):
             return int(parts[0]) * 60 + int(parts[1])
         elif len(parts) == 1:
             return int(parts[0])
-    except:
+    except ValueError:
         return 0
     return 0
 
@@ -118,14 +119,13 @@ def print_video(video, active_filter):
             max_s = float("inf") if bounds[1] == "inf" else int(bounds[1])
             if duration_sec < min_s or duration_sec > max_s:
                 return
-        except:
+        except (IndexError, ValueError):
             pass
     elif active_filter == "short":
         if duration_sec == 0 or duration_sec >= 240:
             return
-    elif active_filter == "long":
-        if duration_sec <= 1200:
-            return
+    elif active_filter == "long" and duration_sec <= 1200:
+        return
 
     with lock:
         if video_id in seen_ids:
@@ -179,7 +179,7 @@ def print_playlist(playlist):
             .get("text", {})
             .get("content", "Unknown")
         )
-    except:
+    except (AttributeError, IndexError, KeyError, TypeError):
         pass
 
     video_count = ""
@@ -195,7 +195,7 @@ def print_playlist(playlist):
             .get("thumbnailBadgeViewModel", {})
             .get("text", "")
         )
-    except:
+    except (AttributeError, IndexError, KeyError, TypeError):
         pass
 
     thumb = ""
@@ -211,7 +211,7 @@ def print_playlist(playlist):
         )
         if thumb.startswith("//"):
             thumb = "https:" + thumb
-    except:
+    except (AttributeError, IndexError, KeyError, TypeError):
         pass
 
     url = f"https://www.youtube.com/playlist?list={playlist_id}"
@@ -243,7 +243,7 @@ def print_channel(channel_data):
         thumb = channel_data.get("thumbnail", {}).get("thumbnails", [{}])[0].get("url", "")
         if thumb.startswith("//"):
             thumb = "https:" + thumb
-    except:
+    except (AttributeError, IndexError, KeyError, TypeError):
         pass
 
     url = f"https://www.youtube.com/channel/{channel_id}"
@@ -344,7 +344,7 @@ def parse_query(raw_query):
                     sp = "EgIQAQ%3D%3D"  # type=video filter; the client-side bounds pick the long ones
                 elif min_s >= 240 and max_s <= 1200:
                     sp = SP_FILTERS["medium"]
-            except:
+            except (IndexError, ValueError):
                 pass
             break
         elif f in SP_FILTERS:
@@ -413,7 +413,7 @@ def search(raw_query):
                                 .get("text", {})
                                 .get("content", "Unknown")
                             )
-                        except:
+                        except (AttributeError, IndexError, KeyError, TypeError):
                             pass
 
                         views = ""
@@ -426,7 +426,7 @@ def search(raw_query):
                                 .get("text", {})
                                 .get("content", "")
                             )
-                        except:
+                        except (AttributeError, IndexError, KeyError, TypeError):
                             pass
 
                         published = ""
@@ -439,7 +439,7 @@ def search(raw_query):
                                 .get("text", {})
                                 .get("content", "")
                             )
-                        except:
+                        except (AttributeError, IndexError, KeyError, TypeError):
                             pass
 
                         duration = ""
@@ -473,7 +473,7 @@ def search(raw_query):
                                     .get("thumbnailBadgeViewModel", {})
                                     .get("text", "")
                                 )
-                        except:
+                        except (AttributeError, IndexError, KeyError, TypeError):
                             pass
 
                         thumb = f"https://i.ytimg.com/vi/{content_id}/hqdefault.jpg"

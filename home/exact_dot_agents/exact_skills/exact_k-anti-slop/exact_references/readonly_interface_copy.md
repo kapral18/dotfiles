@@ -1,35 +1,18 @@
 # Interface copy
 
-Use for product labels, hints, validation, notifications, confirmations, and progress messages.
-Read the operation and its reachable states before changing the wording; apply `~/.agents/skills/k-anti-slop/references/prose.md` for voice without loading it again if already present.
+For labels, hints, validation, notifications, confirmations, and progress text.
+Read the operation and reachable states before editing; reuse `~/.agents/skills/k-anti-slop/references/prose.md` for voice.
 
-## Name the action and consequence
+- **Consistent action & consequence:** keep one term per object across label, dialog, result, and help;
+  distinguish draft/submit/publish when the product does.
+  Confirmations (only for consequential actions, not routine ones) name the affected object, real scope (loss/charge), and actual recoverability — never promise undo, cancellation, privacy, or retention the code lacks.
+- **Clear choices:** avoid double-negative toggles, guilt-laden declines, disguised opt-ins, or misleading secondary labels.
+  Do not redesign consent/payment flows in a wording-only task.
+- **Labels & errors:** give persistent field labels with format constraints in hints (never placeholder-only).
+  Validation errors explain what to fix and preserve entered values where recovery permits;
+  never blame field input for a service failure or missing permission.
+- **Recovery & state:** recommend only real recovery paths ("Try again" needs a safe retry; support links need real destinations).
+  Surface diagnostic IDs without leaking secrets or raw stack traces as the sole message.
+  Distinguish queued, saved locally, synchronized, and completed; never invent percentages, countdowns, or success claims, and do not hide required error/recovery instructions solely in a disappearing toast.
 
-- Use the same term for the same object across the label, dialog, result, and help text.
-  Distinguish actions such as saving a draft, submitting it, and publishing it when the product does.
-- Name the affected object and consequential scope when ambiguity could cause loss or a charge.
-  A confirmation must describe the real effect and whether recovery exists; never promise undo, cancellation, privacy, or retention behavior the implementation lacks.
-  Do not add a confirmation dialog for every routine action.
-- Keep choices understandable on their own.
-  Avoid double-negative toggles, guilt-laden decline text, disguised opt-ins, and secondary labels that obscure the choice.
-  Do not redesign a consent or payment flow as a side effect of a wording-only task.
-
-## Explain the current state
-
-- Give a persistent field label.
-  Put format constraints in a hint; placeholder text is not the sole label or the only place a requirement appears.
-- A validation error identifies what the user can correct and how. Keep the entered value available when recovery permits.
-  A service failure or missing permission must not falsely blame a field value or invite an edit that cannot solve it.
-- Recommend only recovery actions the product supports. “Try again” needs a safe retry path; a support link needs a real destination.
-  Keep useful diagnostic identifiers available without displaying secrets or an internal stack trace as the whole explanation.
-- Match completion claims to the operation: queued, saved locally, synchronized, and completed are different states.
-  Never invent a percentage, countdown, or success message to fill an unknown result;
-  preserve useful uncertainty and partial-success details.
-- Keep essential information available long enough to act on.
-  A disappearing toast alone is insufficient when the user must retain an error or recovery instruction.
-
-Check affected wording against the control and state it describes, including the alternative action.
-Use `~/.agents/skills/k-anti-slop/references/accessibility.md` when the change affects labels, error associations, or announcements;
-a copy edit alone does not justify unrelated UI changes.
-
-Source: [GOV.UK error-message guidance](https://design-system.service.gov.uk/components/error-message/).
+Check wording against the control, state, and alternative action. Load `~/.agents/skills/k-anti-slop/references/accessibility.md` when labels, error associations, or announcements change. Ref: [GOV.UK error messages](https://design-system.service.gov.uk/components/error-message/).
