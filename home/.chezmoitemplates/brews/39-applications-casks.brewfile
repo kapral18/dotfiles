@@ -143,3 +143,7 @@ app_cask "nvidia-geforce-now", "GeForceNOW.app"
 # AirPods connection menu bar app
 # https://apps.apple.com/app/id1191449274
 mas "ToothFairy", id: 1191449274
+
+# Dutch government identity (DigiD) authenticator
+# https://apps.apple.com/app/id1208460960
+mas "DigiD", id: 1208460960

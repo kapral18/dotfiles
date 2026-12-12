@@ -1,0 +1,11 @@
+# Local image weights for ,image-qwen (sd-cli / stable-diffusion.cpp).
+# Generate and edit: Qwen Image 2.1 uncensored Omni (chatrlabs) with its 8-step Turbo LoRA. Not an agent skill.
+# Format: role|hf-repo|hf-file|[dest-basename]
+# Roles: diffusion, llm, llm_vision, vae, lora (the llm file is shared with ,image-local)
+# Sync is command-only: `,image-qwen sync` (~10 GB new). chezmoi apply does not download these.
+
+diffusion|chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized|qwen-image-2.1-step90000-Q8_0.gguf
+llm|unsloth/Qwen3-VL-8B-Instruct-GGUF|Qwen3-VL-8B-Instruct-Q4_K_M.gguf
+llm_vision|Qwen/Qwen3-VL-8B-Instruct-GGUF|mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf
+vae|Comfy-Org/Qwen-Image-2.1|vae/qwen_image_2.1_vae_bf16.safetensors
+lora|chatrlabs/Qwen-Image-2.1-Uncensored-Omni-LoRA-v0.1|chatrlabs-omni-turbo-8step-fp32.safetensors

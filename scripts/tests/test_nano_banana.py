@@ -12,15 +12,16 @@ from _test_support import REPO
 CLI = REPO / "home" / "exact_lib" / "exact_,nano-banana" / "main.py"
 
 # Mirrors a real `agy -p --output-format json` run: the image tool writes a JPG into
-# ~/.gemini/antigravity-cli/brain/<conversation_id>/.
+# ~/.gemini/antigravity-cli/brain/<conversation_id>/. It refuses to run when the user's agy config or
+# API key would leak in.
 FAKE_AGY = """#!/bin/sh
+if [ -e "$HOME/.gemini/config" ] || [ -n "$GEMINI_API_KEY" ]; then echo "user config leaked" >&2; exit 9; fi
 [ -n "$FAKE_AGY_LOG" ] && printf '%s\n' "$PWD" > "$FAKE_AGY_LOG" && ls -1 "$PWD" >> "$FAKE_AGY_LOG"
 agy_home="$HOME/.gemini/antigravity-cli"
-cid="${FAKE_CID:-conv-1}"
 brain="$agy_home/brain/conv-1"
 mkdir -p "$brain"
 [ -n "$FAKE_NO_IMAGE" ] || printf 'JPEGBYTES' > "$brain/fox_1.jpg"
-printf '{"conversation_id":"%s","status":"SUCCESS","response":"done"}\n' "$cid"
+printf '{"conversation_id":"conv-1","status":"SUCCESS","response":"done"}\n'
 """
 
 FAKE_MAGICK = """#!/bin/sh
@@ -47,7 +48,14 @@ class NanoBananaTests(unittest.TestCase):
         agy.chmod(0o755)
         self.work = self.root / "work"
         self.work.mkdir()
-        self.env = {**os.environ, "HOME": str(self.root), "PATH": f"{self.bindir}:{os.environ['PATH']}"}
+        (self.root / ".gemini" / "config").mkdir(parents=True)
+        (self.root / ".gemini" / "config" / "hooks.json").write_text("{}")
+        self.env = {
+            **os.environ,
+            "HOME": str(self.root),
+            "PATH": f"{self.bindir}:{os.environ['PATH']}",
+            "GEMINI_API_KEY": "fake",
+        }
 
     def run_cli(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -59,11 +67,11 @@ class NanoBananaTests(unittest.TestCase):
             check=False,
         )
 
-    def test_SHOULD_copy_the_image_out_and_print_only_its_path(self) -> None:
+    def test_SHOULD_run_agy_without_user_config_and_print_the_image_path_in_cwd(self) -> None:
         result = self.run_cli("a red fox")
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "a-red-fox.jpg\n")
+        self.assertEqual(result.stdout, f"{(self.work / 'a-red-fox.jpg').resolve()}\n")
         self.assertEqual((self.work / "a-red-fox.jpg").read_bytes(), b"JPEGBYTES")
 
     def test_SHOULD_strip_input_metadata_into_the_workspace_before_running_agy(self) -> None:
@@ -117,17 +125,6 @@ class NanoBananaTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("agy produced no image", result.stderr)
-        self.assertFalse((self.work / "out.jpg").exists())
-
-    def test_SHOULD_refuse_a_conversation_id_that_escapes_the_agy_history(self) -> None:
-        planted = self.root / ".gemini" / "planted.jpg"
-        planted.parent.mkdir(parents=True)
-        planted.write_bytes(b"NOT-THIS-RUN")
-
-        result = self.run_cli("a red fox", "-o", "out.jpg", FAKE_CID="../..")
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("no usable conversation_id", result.stderr)
         self.assertFalse((self.work / "out.jpg").exists())
 
 

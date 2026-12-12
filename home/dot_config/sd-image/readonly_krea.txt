@@ -1,0 +1,11 @@
+# Local image weights for ,image-krea (sd-cli / stable-diffusion.cpp).
+# Generate and edit: Moody Krea 2 Mix V8 (uncensored Krea 2 merge, ComfyUI int8_convrot). Not an agent skill.
+# Format: role|hf-repo|hf-file|[dest-basename], or role|civitai:VERSION_ID|FILE_ID|dest-basename
+# Civitai downloads read the API token from `pass show civitai/api/token`.
+# Roles: diffusion, llm, llm_vision, vae
+# Sync is command-only: `,image-krea sync` (~18 GB, plus 13.5 GB free while the Moody header is rewritten). chezmoi apply does not download these.
+
+diffusion|civitai:3327244|3213143|moody-krea2-mix-v8-int8_convrot.safetensors
+llm|Qwen/Qwen3-VL-4B-Instruct-GGUF|Qwen3VL-4B-Instruct-Q8_0.gguf
+llm_vision|Qwen/Qwen3-VL-4B-Instruct-GGUF|mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf
+vae|Comfy-Org/Krea-2|vae/qwen_image_vae.safetensors

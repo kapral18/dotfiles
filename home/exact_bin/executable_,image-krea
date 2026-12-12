@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The 64 GB M1 Max skips sd-cli --offload-to-cpu to avoid the CPU-to-Metal copy tax.
+export SD_IMAGE_OFFLOAD_TO_CPU=0
+export SD_IMAGE_COMMAND=,image-krea
+exec python3 "$HOME/lib/,image-local/main.py" "$@"

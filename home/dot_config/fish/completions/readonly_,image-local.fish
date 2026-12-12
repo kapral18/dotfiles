@@ -3,7 +3,7 @@ set -l __image_local_subs sync status
 complete -c ',image-local' -f
 
 complete -c ',image-local' -n "not __fish_seen_subcommand_from $__image_local_subs" \
-    -a sync -d 'Download FLUX.2 klein 9B weights (~15 GB)'
+    -a sync -d 'Download missing model weights'
 complete -c ',image-local' -n "not __fish_seen_subcommand_from $__image_local_subs" \
     -a status -d 'Show sd-cli and weight paths'
 
@@ -18,9 +18,9 @@ complete -c ',image-local' -n "not __fish_seen_subcommand_from $__image_local_su
 complete -c ',image-local' -n "not __fish_seen_subcommand_from $__image_local_subs" \
     -l height -d 'Generate canvas height (omit for sd-cli 512; edit follows the input)' -x
 complete -c ',image-local' -n "not __fish_seen_subcommand_from $__image_local_subs" \
-    -l steps -d 'Diffusion steps (default: 4)' -x
+    -l steps -d 'Diffusion steps (default: see --help)' -x
 complete -c ',image-local' -n "not __fish_seen_subcommand_from $__image_local_subs" \
-    -l cfg -d 'CFG scale (default: 1.0)' -x
+    -l cfg -d 'CFG scale (default: 1)' -x
 complete -c ',image-local' -n "not __fish_seen_subcommand_from $__image_local_subs" \
     -l seed -d 'Optional RNG seed' -x
 complete -c ',image-local' -n "not __fish_seen_subcommand_from $__image_local_subs" \

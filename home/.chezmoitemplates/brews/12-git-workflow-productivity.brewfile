@@ -5,6 +5,11 @@
 # parallel's `sem` helper if either formula is linked into /opt/homebrew/bin.
 brew "sem-cli", link: false
 
+# TUI for annotating diffs; launched in a herdr split via ,revdiff
+# https://github.com/umputun/revdiff
+tap "umputun/apps", trusted: true
+brew "umputun/apps/revdiff"
+
 # Simple terminal UI for git commands
 # https://github.com/jesseduffield/lazygit
 brew "lazygit"
