@@ -28,22 +28,19 @@ function M.run_in_split(cmd, opts)
   vim.cmd("enew")
   local term_win = vim.api.nvim_get_current_win()
   local term_buf = vim.api.nvim_get_current_buf()
-  local term_opts = {}
+  local term_opts = { term = true }
   if opts.cwd and opts.cwd ~= "" then
     term_opts.cwd = opts.cwd
   end
-  if next(term_opts) == nil then
-    term_opts = vim.empty_dict()
-  end
 
-  local ok, job_id = pcall(vim.fn.termopen, cmd, term_opts)
+  local ok, job_id = pcall(vim.fn.jobstart, cmd, term_opts)
   if not ok or job_id <= 0 then
     vim.api.nvim_set_current_win(original_win)
     pcall(vim.api.nvim_win_close, term_win, true)
     if vim.api.nvim_buf_is_valid(term_buf) then
       vim.api.nvim_buf_delete(term_buf, { force = true })
     end
-    local err = not ok and job_id or "termopen failed to start job"
+    local err = not ok and job_id or "jobstart failed to start job"
     vim.notify("Failed to run command: " .. tostring(err), vim.log.levels.ERROR)
     return false
   end
@@ -53,10 +50,10 @@ function M.run_in_split(cmd, opts)
   terminals[owner] = terminal
   vim.keymap.set("n", "q", function()
     close_terminal(terminal)
-  end, { noremap = true, silent = true, buffer = term_buf })
+  end, { noremap = true, silent = true, buf = term_buf })
 
   vim.api.nvim_create_autocmd("BufWipeout", {
-    buffer = term_buf,
+    buf = term_buf,
     once = true,
     callback = function()
       if terminals[owner] == terminal then
@@ -66,7 +63,7 @@ function M.run_in_split(cmd, opts)
   })
   if opts.close_on_exit then
     vim.api.nvim_create_autocmd("TermClose", {
-      buffer = term_buf,
+      buf = term_buf,
       once = true,
       callback = function()
         vim.schedule(function()

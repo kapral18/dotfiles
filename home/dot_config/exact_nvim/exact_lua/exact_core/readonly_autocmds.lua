@@ -13,10 +13,10 @@ autocmd({ "FocusGained", "TermClose", "TermLeave" }, {
   end,
 })
 
-autocmd("TextYankPost", {
+autocmd({ "TextYankPost", "TextPutPost" }, {
   group = general,
   callback = function()
-    pcall(vim.hl.on_yank, { higroup = "IncSearch", timeout = 250 })
+    pcall(vim.hl.hl_op, { higroup = "IncSearch", timeout = 250 })
   end,
 })
 
@@ -59,7 +59,7 @@ autocmd("FileType", {
   pattern = close_with_q_patterns,
   callback = function(event)
     vim.bo[event.buf].buflisted = false
-    vim.keymap.set("n", "q", "<cmd>close<CR>", { buffer = event.buf, silent = true })
+    vim.keymap.set("n", "q", "<cmd>close<CR>", { buf = event.buf, silent = true })
   end,
 })
 

@@ -162,9 +162,8 @@ function tests.formatexpr()
   end
   vim.fn.mkdir = function() end
   load_source("core", "options")
-  local expression = vim.opt.formatexpr:gsub("^v:lua%.", "")
   assert(
-    assert((loadstring or load)("return " .. expression))() == 7 and called,
+    type(vim.opt.formatexpr) == "function" and vim.opt.formatexpr() == 7 and called,
     "gq must reach the configured LSP formatexpr"
   )
 end
@@ -193,7 +192,7 @@ function tests.terminal()
   local buffers = { [1] = true, [90] = true }
   local windows = { [1] = 1 }
   local next_buf, window, next_job = 1, 1, 100
-  local stopped, deleted, callbacks, maps = {}, {}, {}, {}
+  local stopped, deleted, callbacks, maps, job_calls = {}, {}, {}, {}, {}
   vim.bo[90].buftype, vim.bo[90].channel = "terminal", 900
   vim.api.nvim_get_current_win = function()
     return window
@@ -224,8 +223,8 @@ function tests.terminal()
     end
   end
   vim.api.nvim_create_autocmd = function(event, opts)
-    callbacks[opts.buffer] = callbacks[opts.buffer] or {}
-    callbacks[opts.buffer][event] = opts.callback
+    callbacks[opts.buf] = callbacks[opts.buf] or {}
+    callbacks[opts.buf][event] = opts.callback
   end
   vim.cmd = function(cmd)
     if cmd == "vsplit" then
@@ -243,7 +242,8 @@ function tests.terminal()
       vim.api.nvim_buf_delete(tonumber(deleted_buf))
     end
   end
-  vim.fn.termopen = function(cmd)
+  vim.fn.jobstart = function(cmd, job_opts)
+    job_calls[#job_calls + 1] = { cmd = cmd, opts = job_opts }
     if cmd == "fail" then
       return -1
     end
@@ -255,12 +255,9 @@ function tests.terminal()
     assert(job ~= 900, "user job was stopped")
     stopped[job] = true
   end
-  vim.empty_dict = function()
-    return {}
-  end
   vim.keymap = {
     set = function(_, _, callback, opts)
-      maps[opts.buffer] = callback
+      maps[opts.buf] = callback
     end,
   }
   local terminal = load_source("util", "terminal")
@@ -288,6 +285,10 @@ function tests.terminal()
     assert(#jobs == 2 and jobs[1] ~= jobs[2], "each batch must launch its own helper")
     assert(not stopped[jobs[1]] and not stopped[jobs[2]], "another batch must not replace an in-flight helper")
     assert(buffers[90], "batch helper must preserve user terminals")
+  end
+  assert(#job_calls > 0, "expected jobstart calls")
+  for _, call in ipairs(job_calls) do
+    assert(type(call.opts) == "table" and call.opts.term == true, "jobstart must enable terminal mode")
   end
 end
 
@@ -532,24 +533,6 @@ local function move_case(failure)
   local client = { offset_encoding = "utf-16" }
   function client:request_sync(method, params)
     requests[#requests + 1] = method
-    if method == "textDocument/references" then
-      return { result = { { uri = "file:///project/importer.ts" } } }
-    end
-    if method == "textDocument/rename" then
-      local old_name = assert(buffers[current].lines[params.position.line + 1]:match("export const ([%w_]+)"))
-      local changes = {}
-      for _, buffer in pairs(buffers) do
-        local lines, changed = {}, false
-        for _, line in ipairs(buffer.lines) do
-          local rewritten, count = line:gsub("%f[%w_]" .. old_name .. "%f[^%w_]", params.newName)
-          lines[#lines + 1], changed = rewritten, changed or count > 0
-        end
-        if changed then
-          changes["file://" .. buffer.path] = replacement(table.concat(lines, "\n"), #buffer.lines)
-        end
-      end
-      return { result = { changes = changes } }
-    end
     if method == "textDocument/codeAction" then
       assert(params.range.start.line == 1 and params.range["end"].line == 1)
       return {
@@ -582,7 +565,7 @@ local function move_case(failure)
     applied = true
     local applied_count = 0
     for uri, changes in pairs(edit.changes) do
-      local buf = vim.uri_to_bufnr(uri)
+      local buf = vim.uri.to_buf(uri)
       for _, change in ipairs(changes) do
         local range = change.range
         assert(range.start.line == 0 and range.start.character == 0 and range["end"].line == #buffers[buf].lines)
@@ -645,17 +628,16 @@ local function move_case(failure)
       buffers[buf].lines, buffers[buf].loaded = copy(disk[buffers[buf].path] or {}), true
     end
   end
-  vim.uri_to_bufnr = function(uri)
-    for buf, state in pairs(buffers) do
-      if uri == "file://" .. state.path then
-        return buf
+  vim.uri = {
+    to_buf = function(uri)
+      for buf, state in pairs(buffers) do
+        if uri == "file://" .. state.path then
+          return buf
+        end
       end
-    end
-    error("unexpected buffer")
-  end
-  vim.uri_to_fname = function(uri)
-    return uri:gsub("^file://", "")
-  end
+      error("unexpected buffer")
+    end,
+  }
   vim.str_utfindex = function(text)
     return #text
   end
@@ -672,123 +654,6 @@ local function move_case(failure)
     input = function(_, callback)
       callback("target.ts")
     end,
-  }
-  vim.api.nvim_get_current_win = function()
-    return 1
-  end
-  vim.api.nvim_set_current_win = function() end
-  vim.api.nvim_win_is_valid = function()
-    return true
-  end
-  vim.api.nvim_win_set_buf = function(_, buf)
-    current = buf
-  end
-  vim.api.nvim_buf_line_count = function(buf)
-    return #buffers[buf].lines
-  end
-  vim.api.nvim_buf_call = function(buf, callback)
-    local previous = current
-    current = buf
-    callback()
-    current = previous
-  end
-  vim.fn.expand = function()
-    return "/project"
-  end
-  vim.fn.mkdir = function() end
-  vim.fn.filereadable = function(path)
-    return disk[path] and 1 or 0
-  end
-  vim.fn.readfile = function(path)
-    return copy(assert(disk[path]))
-  end
-  vim.fn.writefile = function(lines, path)
-    disk[path] = copy(lines)
-    return 0
-  end
-  vim.fn.bufadd = function(path)
-    return vim.uri_to_bufnr("file://" .. path)
-  end
-  vim.fn.fnamemodify = function(path)
-    return path
-  end
-  vim.list_extend = function(target, lines)
-    for _, line in ipairs(lines) do
-      target[#target + 1] = line
-    end
-    return target
-  end
-  vim.tbl_keys = function(tbl)
-    local keys = {}
-    for key in pairs(tbl) do
-      keys[#keys + 1] = key
-    end
-    return keys
-  end
-  vim.cmd = function(command)
-    assert(command == "write")
-    disk[buffers[current].path], vim.bo[current].modified = copy(buffers[current].lines), false
-  end
-  local clock = 0
-  vim.loop = {
-    now = function()
-      clock = clock + 4000
-      return clock
-    end,
-  }
-  vim.wait = function() end
-  vim.diagnostic = {
-    get = function()
-      return { { code = 2305 } }
-    end,
-  }
-  package.preload["typescript-tools.api"] = function()
-    -- The installed API handles 2304/2552; this fixture's existing import reports 2305.
-    return { add_missing_imports = function() end }
-  end
-  vim.treesitter = {
-    get_parser = function()
-      return {
-        parse = function()
-          return { {
-            root = function()
-              return {}
-            end,
-          } }
-        end,
-      }
-    end,
-    get_node_text = function(node)
-      return node.name
-    end,
-    query = {
-      parse = function()
-        return {
-          captures = { "export_name" },
-          iter_captures = function(_, _, buf, first, last)
-            local nodes = {}
-            for index, line in ipairs(buffers[buf].lines) do
-              local name = line:match("^export const ([%w_]+)")
-              if name and index - 1 >= first and index - 1 < last then
-                nodes[#nodes + 1] = {
-                  name = name,
-                  start = function()
-                    return index - 1, 13
-                  end,
-                }
-              end
-            end
-            local index = 0
-            return function()
-              index = index + 1
-              if nodes[index] then
-                return 1, nodes[index]
-              end
-            end
-          end,
-        }
-      end,
-    },
   }
   local mover = load_source("plugins_local_src", "ts-move-exports")
   if not failure then

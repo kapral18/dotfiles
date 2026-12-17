@@ -247,10 +247,10 @@ return {
         if not clients or #clients == 0 then
           return
         end
-        local uri = vim.uri_from_bufnr(bufnr)
+        local uri = vim.uri.from_buf(bufnr)
         local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, true), "\n")
         for _, client in ipairs(clients) do
-          client.notify("textDocument/didSave", {
+          client:notify("textDocument/didSave", {
             textDocument = { uri = uri },
             text = text,
           })

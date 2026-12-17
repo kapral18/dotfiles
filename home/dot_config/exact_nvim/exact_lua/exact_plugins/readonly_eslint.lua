@@ -27,7 +27,7 @@ local function eslint_fix_all_async(bufnr)
     command = "eslint.applyAllFixes",
     arguments = {
       {
-        uri = vim.uri_from_bufnr(bufnr),
+        uri = vim.uri.from_buf(bufnr),
         version = version,
       },
     },

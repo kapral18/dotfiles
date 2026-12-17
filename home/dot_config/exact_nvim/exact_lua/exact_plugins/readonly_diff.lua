@@ -14,7 +14,7 @@ return {
         pattern = "*",
         callback = function()
           if vim.wo.diff then
-            vim.keymap.set("n", "q", ":LinediffReset<CR>", { buffer = true, desc = "Reset linediff" })
+            vim.keymap.set("n", "q", ":LinediffReset<CR>", { buf = 0, desc = "Reset linediff" })
           end
         end,
       })

@@ -24,7 +24,6 @@ map("n", "<C-j>", "<C-w>j", { desc = "Go to Lower Window", remap = true })
 map("n", "<C-k>", "<C-w>k", { desc = "Go to Upper Window", remap = true })
 map("n", "<C-l>", "<C-w>l", { desc = "Go to Right Window", remap = true })
 
--- Window resize with Ctrl-Shift instead of Ctrl (to free Ctrl for visual-multi)
 map({ "n", "t" }, "<C-S-Up>", "<cmd>resize -2<cr>", { desc = "Increase window height" })
 map({ "n", "t" }, "<C-S-Down>", "<cmd>resize +2<cr>", { desc = "Decrease window height" })
 map({ "n", "t" }, "<C-S-Left>", "<cmd>vertical resize +2<cr>", { desc = "Increase window width" })
@@ -49,7 +48,12 @@ map({ "i", "n", "s" }, "<Esc>", function()
   return "<Esc>"
 end, { expr = true, desc = "Escape and Clear hlsearch" })
 
-map("n", "<leader>ur", "<Cmd>nohlsearch|diffupdate|normal! <C-L><CR>", { desc = "Redraw / Clear hlsearch" })
+map(
+  "n",
+  "<leader>ur",
+  '<Cmd>nohlsearch|diffupdate|call nvim_buf_clear_namespace(0, nvim_create_namespace("nvim.multicursor"), 0, -1)|normal! <C-L><CR>',
+  { desc = "Redraw / Clear hlsearch & cursors" }
+)
 
 map("n", "n", "'Nn'[v:searchforward].'zv'", { expr = true, desc = "Next Search Result" })
 map("x", "n", "'Nn'[v:searchforward]", { expr = true, desc = "Next Search Result" })
@@ -105,7 +109,9 @@ local function diagnostic_goto(next, severity)
     vim.diagnostic.jump({
       count = (next and 1 or -1) * vim.v.count1,
       severity = severity and vim.diagnostic.severity[severity] or nil,
-      float = true,
+      on_jump = function(_, bufnr)
+        vim.diagnostic.open_float({ bufnr = bufnr, scope = "cursor", focus = false })
+      end,
     })
   end
 end
@@ -234,7 +240,7 @@ vim.api.nvim_create_autocmd("FileType", {
   group = vim.api.nvim_create_augroup("k18_keymaps", { clear = true }),
   pattern = "neo-tree",
   callback = function()
-    map("n", "<leader>cp", "<cmd>CpFromDownloads<cr>", { buffer = true, desc = "Copy from Downloads" })
+    map("n", "<leader>cp", "<cmd>CpFromDownloads<cr>", { buf = 0, desc = "Copy from Downloads" })
   end,
 })
 

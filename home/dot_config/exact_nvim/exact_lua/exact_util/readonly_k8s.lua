@@ -173,7 +173,7 @@ function K8sSchema.show_in_split(title, schema)
   vim.api.nvim_buf_set_lines(target_buf, 0, -1, false, lines)
   vim.api.nvim_set_option_value("modifiable", false, { buf = target_buf })
 
-  vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = target_buf, desc = "Close schema" })
+  vim.keymap.set("n", "q", "<cmd>close<cr>", { buf = target_buf, desc = "Close schema" })
 
   if existing_win and vim.api.nvim_win_is_valid(existing_win) then
     local win_buf = vim.api.nvim_win_get_buf(existing_win)

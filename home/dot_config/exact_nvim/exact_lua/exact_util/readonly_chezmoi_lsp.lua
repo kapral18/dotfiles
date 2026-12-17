@@ -113,9 +113,9 @@ local function rewrite_uri_field(loc, key)
   if type(uri) ~= "string" or not vim.startswith(uri, "file://") then
     return
   end
-  local src = source_for_target(vim.uri_to_fname(uri))
+  local src = source_for_target(vim.uri.to_fname(uri))
   if src then
-    loc[key] = vim.uri_from_fname(src)
+    loc[key] = vim.uri.from_fname(src)
   end
 end
 

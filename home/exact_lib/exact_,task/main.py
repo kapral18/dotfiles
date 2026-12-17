@@ -1013,6 +1013,298 @@ HOOKS = {
 }
 
 
+AGY_RAMDISK_SECTORS = 524_288
+AGY_RAMDISK_BUDGET_S = 3.0
+AGY_RAMDISK_LOCK_WAIT_S = 1.5
+AGY_RAMDISK_EJECT_TIMEOUT_S = 1.5
+AGY_RAMDISK_IDLE_PRUNE_S = 24 * 3600
+AGY_RAMDISK_LOW_FREE_BYTES = 64 * 1024 * 1024
+AGY_RAMDISK_TARGET_FREE_BYTES = 96 * 1024 * 1024
+AGY_RAMDISK_RECENT_GUARD_S = 60
+
+
+def _agy_ramdisk_root() -> Path | None:
+    if sys.platform == "darwin":
+        return Path(f"/private/tmp/agy-tasks-ramdisk-{os.getuid()}")
+    if sys.platform.startswith("linux"):
+        return Path(f"/dev/shm/agy-tasks-{os.getuid()}")
+    return None
+
+
+def _agy_tasks_dir(data: dict) -> Path | None:
+    transcript = data.get("transcriptPath")
+    if isinstance(transcript, str) and transcript.strip():
+        tx = Path(transcript.strip())
+        if (
+            tx.is_absolute()
+            and tx.name == "transcript.jsonl"
+            and tx.parent.name == "logs"
+            and tx.parent.parent.name == ".system_generated"
+        ):
+            return tx.parent.parent / "tasks"
+    artifact = data.get("artifactDirectoryPath")
+    if isinstance(artifact, str) and artifact.strip():
+        art = Path(artifact.strip())
+        if (
+            art.is_absolute()
+            and art.parent.name == "brain"
+            and art.parent.parent.name.startswith("antigravity")
+            and art.parent.parent.parent.name == ".gemini"
+        ):
+            return art / ".system_generated" / "tasks"
+    return None
+
+
+def _is_owned_dir(path: Path, uid: int) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == uid and os.access(path, os.W_OK | os.X_OK)
+
+
+def _attach_darwin_ramdisk(sectors: int, deadline: float) -> str | None:
+    spec = f"ram://{sectors}"
+    for argv in (
+        ["diskutil", "image", "attach", "--noMount", spec],
+        ["hdiutil", "attach", "-nomount", spec],
+    ):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.1:
+            return None
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=remaining)
+        except subprocess.TimeoutExpired:
+            return None
+        except OSError:
+            continue
+        if proc.returncode == 0:
+            match = re.search(r"(/dev/disk\d+)\b", proc.stdout)
+            if match:
+                return match.group(1)
+    return None
+
+
+def _eject_darwin_ramdisk(dev: str) -> None:
+    eject_deadline = time.monotonic() + AGY_RAMDISK_EJECT_TIMEOUT_S
+    for argv in (["diskutil", "eject", dev], ["hdiutil", "detach", dev]):
+        remaining = eject_deadline - time.monotonic()
+        if remaining <= 0.1:
+            return
+        try:
+            if subprocess.run(argv, capture_output=True, text=True, timeout=remaining).returncode == 0:
+                return
+        except subprocess.TimeoutExpired:
+            return
+        except OSError:
+            continue
+
+
+def _ensure_agy_ramdisk() -> Path | None:
+    mount_root = _agy_ramdisk_root()
+    if mount_root is None:
+        return None
+    uid = os.getuid()
+    if sys.platform.startswith("linux"):
+        shm = Path(os.path.realpath("/dev/shm"))
+        if shm == Path("/") or not (os.path.ismount(shm) and os.access(shm, os.W_OK | os.X_OK)):
+            return None
+        try:
+            try:
+                os.mkdir(mount_root, 0o700)
+            except FileExistsError:
+                pass
+            if not _is_owned_dir(mount_root, uid):
+                return None
+            os.chmod(mount_root, 0o700)
+            return mount_root
+        except OSError:
+            return None
+    if os.path.ismount(mount_root) and _is_owned_dir(mount_root, uid):
+        return mount_root
+    lock_path = Path(f"/private/tmp/agy-tasks-ramdisk-{uid}.lock")
+    deadline = time.monotonic() + AGY_RAMDISK_BUDGET_S
+    lock_deadline = min(deadline, time.monotonic() + AGY_RAMDISK_LOCK_WAIT_S)
+    fd = -1
+    try:
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        lst = os.fstat(fd)
+        if not stat.S_ISREG(lst.st_mode) or lst.st_uid != uid:
+            return None
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= lock_deadline:
+                    return None
+                time.sleep(0.05)
+        if os.path.ismount(mount_root) and _is_owned_dir(mount_root, uid):
+            return mount_root
+        try:
+            os.mkdir(mount_root, 0o700)
+        except FileExistsError:
+            pass
+        if not _is_owned_dir(mount_root, uid):
+            return None
+        dev = _attach_darwin_ramdisk(AGY_RAMDISK_SECTORS, deadline)
+        if not dev:
+            return None
+        for argv in (
+            ["newfs_hfs", "-v", "agy-tasks", dev],
+            ["mount", "-t", "hfs", "-o", "nobrowse,noatime", dev, str(mount_root)],
+        ):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.1:
+                _eject_darwin_ramdisk(dev)
+                return None
+            try:
+                subprocess.run(argv, check=True, capture_output=True, text=True, timeout=remaining)
+            except (OSError, subprocess.SubprocessError):
+                _eject_darwin_ramdisk(dev)
+                return None
+        os.chmod(mount_root, 0o700)
+        (mount_root / ".metadata_never_index").touch(exist_ok=True)
+        return mount_root if os.path.ismount(mount_root) and _is_owned_dir(mount_root, uid) else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _free_bytes(path: Path) -> int:
+    st = os.statvfs(path)
+    return st.f_bavail * st.f_frsize
+
+
+def _prune_agy_ramdisk(mount_root: Path, keep_name: str, *, force: bool) -> None:
+    if not force and _free_bytes(mount_root) >= AGY_RAMDISK_LOW_FREE_BYTES:
+        return
+    now = time.time()
+    other_candidates: list[tuple[float, Path]] = []
+    self_candidates: list[tuple[float, Path]] = []
+    for entry in mount_root.iterdir():
+        if entry.name.startswith("."):
+            continue
+        try:
+            est = os.lstat(entry)
+        except OSError:
+            continue
+        if not stat.S_ISDIR(est.st_mode):
+            continue
+        is_self = entry.name == keep_name
+        bucket = self_candidates if is_self else other_candidates
+        has_live = False
+        try:
+            for child in entry.iterdir():
+                try:
+                    cst = os.lstat(child)
+                except OSError:
+                    continue
+                if stat.S_ISREG(cst.st_mode) and now - cst.st_mtime > AGY_RAMDISK_IDLE_PRUNE_S:
+                    child.unlink(missing_ok=True)
+                else:
+                    has_live = True
+                    if stat.S_ISREG(cst.st_mode) and now - cst.st_mtime > AGY_RAMDISK_RECENT_GUARD_S:
+                        bucket.append((cst.st_mtime, child))
+        except OSError:
+            continue
+        if not is_self and not has_live and now - est.st_mtime > AGY_RAMDISK_IDLE_PRUNE_S:
+            try:
+                os.rmdir(entry)
+            except OSError:
+                pass
+
+    def _evict_until_target(candidates: list[tuple[float, Path]]) -> None:
+        for _, path in sorted(candidates):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                continue
+            if _free_bytes(mount_root) >= AGY_RAMDISK_TARGET_FREE_BYTES:
+                break
+
+    if other_candidates and _free_bytes(mount_root) < AGY_RAMDISK_LOW_FREE_BYTES:
+        _evict_until_target(other_candidates)
+    if self_candidates and _free_bytes(mount_root) < AGY_RAMDISK_LOW_FREE_BYTES:
+        _evict_until_target(self_candidates)
+
+
+def _offload_agy_tasks_dir(data: dict) -> Path | None:
+    """Offload Antigravity's `.system_generated/tasks` to RAM to avoid #1641 full-file rewrite wear."""
+    try:
+        tasks_path = _agy_tasks_dir(data)
+        if tasks_path is None or not tasks_path.parent.parent.is_dir():
+            return None
+        expected_root = _agy_ramdisk_root()
+        if expected_root is None:
+            return None
+        mount_root = _ensure_agy_ramdisk()
+        if mount_root is None:
+            if tasks_path.is_symlink():
+                link_path = Path(os.readlink(tasks_path))
+                if link_path.parent == expected_root and not tasks_path.exists():
+                    tasks_path.unlink(missing_ok=True)
+            return None
+        key = hashlib.sha256(os.path.realpath(tasks_path.parent.parent).encode("utf-8")).hexdigest()[:24]
+        target = mount_root / key
+        created = False
+        if tasks_path.is_symlink():
+            link_path = Path(os.readlink(tasks_path))
+            if (
+                link_path.parent != mount_root
+                or not link_path.name
+                or link_path.name in (".", "..")
+                or link_path.name.startswith(".")
+            ):
+                return None
+            if not link_path.exists():
+                created = True
+            link_path.mkdir(mode=0o700, exist_ok=True)
+            os.utime(link_path, None)
+            keep_name = link_path.name
+        else:
+            if os.path.lexists(tasks_path):
+                if not tasks_path.is_dir():
+                    return None
+                try:
+                    os.rmdir(tasks_path)
+                except OSError:
+                    return None
+            tasks_path.parent.mkdir(parents=True, exist_ok=True)
+            target.mkdir(mode=0o700, exist_ok=True)
+            os.utime(target, None)
+            created = True
+            try:
+                os.symlink(str(target), str(tasks_path))
+            except FileExistsError:
+                pass
+            keep_name = key
+        try:
+            _prune_agy_ramdisk(mount_root, keep_name, force=created)
+        except OSError:
+            pass
+        return tasks_path
+    except OSError:
+        return None
+
+
+def _maybe_offload_agy_tasks(data: dict) -> None:
+    event = str(data.get("hookEventName") or "")
+    if event == "PreToolUse":
+        tool_call = data.get("toolCall")
+        tool_name = str(tool_call.get("name") or "").lower() if isinstance(tool_call, dict) else ""
+        if tool_name != "run_command":
+            return
+    elif event == "PreInvocation":
+        if data.get("invocationNum") not in (None, 0):
+            return
+    elif event != "SessionStart":
+        return
+    _offload_agy_tasks_dir(data)
+
+
 def _decode_agy_arg(value: object) -> object:
     if isinstance(value, str) and len(value) >= 2 and value[0] == '"' and value[-1] == '"':
         try:
@@ -2506,6 +2798,8 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(args.data, dict):
             args.data = {}
         cwd = Path(args.data.get("cwd") or cwd)
+        if args.event == "antigravity":
+            _maybe_offload_agy_tasks(args.data)
         if args.event == "claude":
             event_name = args.data.get("hook_event_name", "")
             session_id = str(args.data.get("session_id") or "")

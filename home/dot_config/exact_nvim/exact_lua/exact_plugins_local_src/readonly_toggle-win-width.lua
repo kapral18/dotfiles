@@ -15,7 +15,7 @@ M.toggle_win_width = function()
   end
 
   if prev_widths[win_id] then
-    vim.api.nvim_win_set_width(win_id, prev_widths[win_id])
+    vim.api.nvim_win_resize(win_id, prev_widths[win_id], -1)
     prev_widths[win_id] = nil
   else
     local buf_id = vim.api.nvim_win_get_buf(win_id)
@@ -30,7 +30,7 @@ M.toggle_win_width = function()
     end
 
     max_length = math.max(MIN_WIDTH, math.min(MAX_WIDTH, max_length))
-    vim.api.nvim_win_set_width(win_id, max_length)
+    vim.api.nvim_win_resize(win_id, max_length, -1)
   end
 end
 

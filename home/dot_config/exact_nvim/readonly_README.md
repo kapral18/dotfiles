@@ -1,6 +1,6 @@
 # Neovim Configuration
 
-Personal Neovim 0.12+ setup managed with `chezmoi`, using built-in `vim.pack` and [`dash-paq.nvim`](https://github.com/kapral18/dash-paq.nvim).
+Personal Neovim 0.13+ setup managed with `chezmoi`, using built-in `vim.pack` and [`dash-paq.nvim`](https://github.com/kapral18/dash-paq.nvim).
 
 ## Usage
 

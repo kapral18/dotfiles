@@ -15,13 +15,37 @@ local select_keymaps = {
   ["ij"] = "@jsx_attr",
 }
 
-local function set_default(option, value)
-  local current = vim.api.nvim_get_option_value(option, { scope = "local" })
-  if current == nil or current == "" or current == 0 then
-    vim.opt_local[option] = value
-    return true
+local default_fm, default_fm_info
+
+local function capture_default_foldmethod()
+  default_fm = vim.api.nvim_get_option_value("foldmethod", { scope = "global" })
+  default_fm_info = vim.api.nvim_get_option_info2("foldmethod", { scope = "global" })
+end
+
+local function apply_ts_folds_to_win(win, foldexpr)
+  if not vim.api.nvim_win_is_valid(win) or vim.wo[win].diff then
+    return
   end
-  return false
+  local fm = vim.api.nvim_get_option_value("foldmethod", { win = win, scope = "local" })
+  local info = vim.api.nvim_get_option_info2("foldmethod", { win = win, scope = "local" })
+  local is_default_fm = (fm == "manual" and not info.was_set)
+    or (
+      fm == "indent"
+      and fm == default_fm
+      and info.was_set == default_fm_info.was_set
+      and info.last_set_sid == default_fm_info.last_set_sid
+      and info.last_set_linenr == default_fm_info.last_set_linenr
+    )
+  if is_default_fm then
+    vim.api.nvim_set_option_value("foldmethod", "expr", { win = win, scope = "local" })
+    fm = "expr"
+  end
+  if fm == "expr" then
+    local fe = vim.api.nvim_get_option_value("foldexpr", { win = win, scope = "local" })
+    if fe == "" or fe == "0" then
+      vim.api.nvim_set_option_value("foldexpr", foldexpr, { win = win, scope = "local" })
+    end
+  end
 end
 
 return {
@@ -29,6 +53,7 @@ return {
     "nvim-treesitter/nvim-treesitter",
     branch = "main",
     version = false,
+    init = capture_default_foldmethod,
     build = function()
       local TS = require("nvim-treesitter")
       if not TS.get_installed then
@@ -54,7 +79,6 @@ return {
       opts.ensure_installed = vim.list_extend(opts.ensure_installed or {}, {
         "bash",
         "c",
-        "diff",
         "dockerfile",
         "graphql",
         "printf",
@@ -97,35 +121,55 @@ return {
         end)
       end
 
+      local function enabled(ft, feat, query)
+        local lang = vim.treesitter.language.get_lang(ft)
+        local f = opts[feat] or {}
+        return f.enable ~= false
+          and not (type(f.disable) == "table" and vim.tbl_contains(f.disable, lang))
+          and ts_util.have(ft, query)
+      end
+
+      local ts_group = vim.api.nvim_create_augroup("treesitter_features", { clear = true })
+      if default_fm == nil then
+        capture_default_foldmethod()
+      end
+
       vim.api.nvim_create_autocmd("FileType", {
-        group = vim.api.nvim_create_augroup("treesitter_features", { clear = true }),
+        group = ts_group,
         callback = function(ev)
           local ft = ev.match
-          local lang = vim.treesitter.language.get_lang(ev.match)
-
           if not ts_util.have(ft) then
             return
           end
 
-          local function enabled(feat, query)
-            local f = opts[feat] or {}
-            return f.enable ~= false
-              and not (type(f.disable) == "table" and vim.tbl_contains(f.disable, lang))
-              and ts_util.have(ft, query)
-          end
-
-          if enabled("highlight", "highlights") then
+          if enabled(ft, "highlight", "highlights") then
             pcall(vim.treesitter.start, ev.buf)
           end
 
-          if enabled("indent", "indents") then
-            set_default("indentexpr", "v:lua.require'util.treesitter'.indentexpr()")
+          if enabled(ft, "indent", "indents") then
+            if vim.api.nvim_get_option_value("indentexpr", { buf = ev.buf }) == "" then
+              vim.api.nvim_set_option_value("indentexpr", ts_util.indentexpr, { buf = ev.buf })
+            end
           end
 
-          if enabled("folds", "folds") then
-            if set_default("foldmethod", "expr") then
-              set_default("foldexpr", "v:lua.require'util.treesitter'.foldexpr()")
+          if enabled(ft, "folds", "folds") then
+            for _, win in ipairs(vim.fn.win_findbuf(ev.buf)) do
+              apply_ts_folds_to_win(win, ts_util.foldexpr)
             end
+          end
+        end,
+      })
+
+      vim.api.nvim_create_autocmd("BufWinEnter", {
+        group = ts_group,
+        callback = function(ev)
+          local win = (ev.win and ev.win ~= 0) and ev.win or vim.api.nvim_get_current_win()
+          if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= ev.buf then
+            return
+          end
+          local ft = vim.bo[ev.buf].filetype
+          if ft ~= "" and enabled(ft, "folds", "folds") then
+            apply_ts_folds_to_win(win, ts_util.foldexpr)
           end
         end,
       })

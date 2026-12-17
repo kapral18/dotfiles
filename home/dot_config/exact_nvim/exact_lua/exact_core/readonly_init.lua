@@ -37,7 +37,6 @@ local plugin_modules = {
   "plugins.lualine",
   "plugins.markdown",
   "plugins.marks",
-  "plugins.multi-cursors",
   "plugins.neo-tree",
   "plugins.numb",
   "plugins.osv",

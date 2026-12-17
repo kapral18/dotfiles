@@ -2326,6 +2326,279 @@ class TestTaskHookLimits(unittest.TestCase):
                 "No, stop that full prompt",
             )
 
+    def test_agy_hook_offloads_tasks_dir_heals_preserves_and_gates_events(self):
+        ramdisk = self.base / "ramdisk"
+        ramdisk.mkdir()
+        brain = self.base / ".gemini" / "antigravity-cli" / "brain"
+        conv_a = brain / "conv-a"
+        tx_a = conv_a / ".system_generated" / "logs" / "transcript.jsonl"
+        tx_a.parent.mkdir(parents=True)
+        tx_a.write_text("{}\n")
+        tasks_a = conv_a / ".system_generated" / "tasks"
+
+        def run_agy(payload: dict) -> dict:
+            full = {"conversationId": "conv-a", "cwd": str(self.base), "workspacePaths": [str(self.base)], **payload}
+            code, out = self.run_main("hook", "antigravity", "--input", json.dumps(full))
+            self.assertEqual(code, 0)
+            return json.loads(out)
+
+        with (
+            mock.patch.object(self.task, "_agy_ramdisk_root", return_value=ramdisk),
+            mock.patch.object(self.task, "_ensure_agy_ramdisk", return_value=ramdisk),
+        ):
+            # Non-triggering events do not touch `.system_generated/tasks`.
+            for payload in (
+                {"hookEventName": "PreToolUse", "transcriptPath": str(tx_a), "toolCall": {"name": "edit_file"}},
+                {"hookEventName": "PreInvocation", "transcriptPath": str(tx_a), "invocationNum": 2},
+                {"hookEventName": "PostToolUse", "transcriptPath": str(tx_a), "toolCall": {"name": "run_command"}},
+                {"hookEventName": "Stop", "transcriptPath": str(tx_a)},
+            ):
+                run_agy(payload)
+            self.assertFalse(os.path.lexists(tasks_a))
+
+            # PreToolUse(run_command) links `.system_generated/tasks` onto RAM disk while still returning allow.
+            res = run_agy(
+                {
+                    "hookEventName": "PreToolUse",
+                    "transcriptPath": str(tx_a),
+                    "toolCall": {"id": "c1", "name": "run_command", "args": {"CommandLine": "echo hi"}},
+                }
+            )
+            self.assertEqual(res, {"decision": "allow"})
+            self.assertTrue(tasks_a.is_symlink())
+            target_a = Path(os.readlink(tasks_a))
+            self.assertEqual(target_a.parent, ramdisk)
+            self.assertTrue(target_a.is_dir())
+
+            # Resuming an old empty target dir refreshes its mtime (preventing peer >24h rmdir) and heals missing targets.
+            stale_ts = time.time() - 90_000
+            os.utime(target_a, (stale_ts, stale_ts))
+            run_agy({"hookEventName": "PreInvocation", "transcriptPath": str(tx_a), "invocationNum": 0})
+            self.assertGreater(target_a.stat().st_mtime, stale_ts + 1000)
+
+            target_a.rmdir()
+            self.assertFalse(tasks_a.exists())
+            run_agy({"hookEventName": "SessionStart", "transcriptPath": str(tx_a)})
+            self.assertTrue(target_a.is_dir())
+
+        # Mount failure unlinks a dangling managed symlink and still returns allow on PreToolUse.
+        target_a.rmdir()
+        with (
+            mock.patch.object(self.task, "_agy_ramdisk_root", return_value=ramdisk),
+            mock.patch.object(self.task, "_ensure_agy_ramdisk", return_value=None),
+        ):
+            res = run_agy(
+                {
+                    "hookEventName": "PreToolUse",
+                    "transcriptPath": str(tx_a),
+                    "toolCall": {"id": "c2", "name": "run_command", "args": {"CommandLine": "echo hi"}},
+                }
+            )
+            self.assertEqual(res, {"decision": "allow"})
+            self.assertFalse(os.path.lexists(tasks_a))
+
+        # Replaces empty real dir via artifactDirectoryPath; preserves non-empty real dir, foreign symlink, and unrelated paths.
+        conv_empty = brain / "conv-empty"
+        tasks_empty = conv_empty / ".system_generated" / "tasks"
+        tasks_empty.mkdir(parents=True)
+        conv_busy = brain / "conv-busy"
+        tasks_busy = conv_busy / ".system_generated" / "tasks"
+        tasks_busy.mkdir(parents=True)
+        (tasks_busy / "task-1.log").write_text("keep\n")
+        conv_foreign = brain / "conv-foreign"
+        (conv_foreign / ".system_generated").mkdir(parents=True)
+        foreign_target = self.base / "custom-tasks"
+        foreign_target.mkdir()
+        tasks_foreign = conv_foreign / ".system_generated" / "tasks"
+        os.symlink(foreign_target, tasks_foreign)
+        unrelated = self.base / "unrelated" / "logs" / "transcript.jsonl"
+        unrelated.parent.mkdir(parents=True)
+        unrelated.write_text("{}\n")
+
+        with (
+            mock.patch.object(self.task, "_agy_ramdisk_root", return_value=ramdisk),
+            mock.patch.object(self.task, "_ensure_agy_ramdisk", return_value=ramdisk),
+        ):
+            run_agy({"hookEventName": "SessionStart", "artifactDirectoryPath": str(conv_empty)})
+            self.assertTrue(tasks_empty.is_symlink())
+            run_agy({"hookEventName": "SessionStart", "artifactDirectoryPath": str(conv_busy)})
+            self.assertFalse(tasks_busy.is_symlink())
+            self.assertEqual((tasks_busy / "task-1.log").read_text(), "keep\n")
+            run_agy({"hookEventName": "SessionStart", "artifactDirectoryPath": str(conv_foreign)})
+            self.assertEqual(Path(os.readlink(tasks_foreign)), foreign_target)
+            before_entries = set(ramdisk.iterdir())
+            run_agy({"hookEventName": "SessionStart", "transcriptPath": str(unrelated)})
+            self.assertFalse(os.path.lexists(self.base / "unrelated" / "tasks"))
+            self.assertEqual(set(ramdisk.iterdir()), before_entries)
+
+    def test_agy_ramdisk_pruning_stops_at_target_and_reclaims_active_session_on_pressure(self):
+        ramdisk = self.base / "ramdisk-prune"
+        ramdisk.mkdir()
+        now = time.time()
+        keep = ramdisk / "keep-sess"
+        keep.mkdir()
+        keep_stale = keep / "task-old.log"
+        keep_stale.write_text("25h\n")
+        os.utime(keep_stale, (now - 90_000, now - 90_000))
+        keep_idle_1 = keep / "task-idle-1.log"
+        keep_idle_1.write_text("idle-1\n")
+        os.utime(keep_idle_1, (now - 300, now - 300))
+        keep_idle_2 = keep / "task-idle-2.log"
+        keep_idle_2.write_text("idle-2\n")
+        os.utime(keep_idle_2, (now - 120, now - 120))
+        keep_live = keep / "task-live.log"
+        keep_live.write_text("live\n")
+        os.utime(keep_live, (now - 5, now - 5))
+
+        old_dir = ramdisk / "old-sess"
+        old_dir.mkdir()
+        old_log = old_dir / "task-1.log"
+        old_log.write_text("stale\n")
+        os.utime(old_log, (now - 90_000, now - 90_000))
+        os.utime(old_dir, (now - 90_000, now - 90_000))
+
+        mid_dir = ramdisk / "mid-sess"
+        mid_dir.mkdir()
+        mid_older = mid_dir / "task-2.log"
+        mid_older.write_text("older\n")
+        os.utime(mid_older, (now - 300, now - 300))
+        mid_newer = mid_dir / "task-3.log"
+        mid_newer.write_text("newer\n")
+        os.utime(mid_newer, (now - 120, now - 120))
+        mid_live = mid_dir / "task-4.log"
+        mid_live.write_text("live\n")
+        os.utime(mid_live, (now - 5, now - 5))
+
+        # 1. Evicting mid_older hits TARGET_FREE_BYTES, leaving mid_newer, mid_live, and keep's idle logs untouched.
+        free_values = iter([10 * 1024 * 1024, 100 * 1024 * 1024, 100 * 1024 * 1024])
+        with mock.patch.object(self.task, "_free_bytes", side_effect=lambda _p: next(free_values)):
+            self.task._prune_agy_ramdisk(ramdisk, "keep-sess", force=True)
+        self.assertFalse(old_dir.exists())
+        self.assertFalse(keep_stale.exists())
+        self.assertFalse(mid_older.exists())
+        self.assertTrue(mid_newer.exists())
+        self.assertTrue(mid_live.exists())
+        self.assertTrue(keep_idle_1.exists())
+        self.assertTrue(keep_idle_2.exists())
+
+        # 2. When pressure remains after other sessions, evicts keep's oldest >60s log until TARGET_FREE_BYTES without rmdir-ing keep.
+        shutil.rmtree(mid_dir)
+        free_values_2 = iter([10 * 1024 * 1024, 100 * 1024 * 1024])
+        with mock.patch.object(self.task, "_free_bytes", side_effect=lambda _p: next(free_values_2)):
+            self.task._prune_agy_ramdisk(ramdisk, "keep-sess", force=True)
+        self.assertFalse(keep_idle_1.exists())
+        self.assertTrue(keep_idle_2.exists())
+        self.assertTrue(keep_live.exists())
+        self.assertTrue(keep.is_dir())
+
+    def test_agy_ensure_ramdisk_darwin_fallback_eject_timeout_and_linux_shm(self):
+        fake_root = self.base / "darwin-ram"
+        fake_lock = self.base / "darwin.lock"
+
+        def completed(rc: int, out: str = "") -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess([], rc, out, "")
+
+        # 1. macOS: diskutil non-zero falls back to hdiutil, and mount failure ejects the attached device.
+        seen_argv: list[list[str]] = []
+
+        def fake_run(argv, **kwargs):
+            seen_argv.append(argv)
+            if argv[0] == "diskutil" and argv[1] == "image":
+                return completed(1)
+            if argv[0] == "hdiutil" and argv[1] == "attach":
+                return completed(0, "/dev/disk9\n")
+            if argv[0] == "newfs_hfs":
+                return completed(0)
+            if argv[0] == "mount":
+                raise subprocess.CalledProcessError(1, argv)
+            if argv[0] == "diskutil" and argv[1] == "eject":
+                return completed(0)
+            raise AssertionError(f"unexpected argv: {argv}")
+
+        with (
+            mock.patch.object(self.task.sys, "platform", "darwin"),
+            mock.patch.object(self.task, "_agy_ramdisk_root", return_value=fake_root),
+            mock.patch.object(self.task.os.path, "ismount", return_value=False),
+            mock.patch.object(self.task.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(
+                self.task,
+                "Path",
+                side_effect=lambda p: fake_lock if str(p).endswith(".lock") else Path(p),
+            ),
+        ):
+            self.assertIsNone(self.task._ensure_agy_ramdisk())
+        self.assertEqual(
+            [a[:2] for a in seen_argv],
+            [["diskutil", "image"], ["hdiutil", "attach"], ["newfs_hfs", "-v"], ["mount", "-t"], ["diskutil", "eject"]],
+        )
+        self.assertEqual(seen_argv[-1], ["diskutil", "eject", "/dev/disk9"])
+
+        # 2. macOS: diskutil timeout aborts immediately without falling back to hdiutil; symlink at mount_root is rejected.
+        timeout_calls: list[list[str]] = []
+
+        def fake_timeout(argv, **kwargs):
+            timeout_calls.append(argv)
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout", 1))
+
+        with (
+            mock.patch.object(self.task.sys, "platform", "darwin"),
+            mock.patch.object(self.task, "_agy_ramdisk_root", return_value=fake_root),
+            mock.patch.object(self.task.os.path, "ismount", return_value=False),
+            mock.patch.object(self.task.subprocess, "run", side_effect=fake_timeout),
+            mock.patch.object(
+                self.task,
+                "Path",
+                side_effect=lambda p: fake_lock if str(p).endswith(".lock") else Path(p),
+            ),
+        ):
+            self.assertIsNone(self.task._ensure_agy_ramdisk())
+        self.assertEqual(len(timeout_calls), 1)
+
+        sym_root = self.base / "sym-ram"
+        os.symlink(self.base, sym_root)
+        with (
+            mock.patch.object(self.task.sys, "platform", "darwin"),
+            mock.patch.object(self.task, "_agy_ramdisk_root", return_value=sym_root),
+            mock.patch.object(self.task.os.path, "ismount", return_value=False),
+            mock.patch.object(self.task.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+            mock.patch.object(
+                self.task,
+                "Path",
+                side_effect=lambda p: fake_lock if str(p).endswith(".lock") else Path(p),
+            ),
+        ):
+            self.assertIsNone(self.task._ensure_agy_ramdisk())
+
+        with fake_lock.open("a+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            with (
+                mock.patch.object(self.task.sys, "platform", "darwin"),
+                mock.patch.object(self.task, "_agy_ramdisk_root", return_value=fake_root),
+                mock.patch.object(self.task.os.path, "ismount", return_value=False),
+                mock.patch.object(self.task, "AGY_RAMDISK_LOCK_WAIT_S", 0.05),
+                mock.patch.object(self.task.subprocess, "run", side_effect=AssertionError("unexpected subprocess")),
+                mock.patch.object(
+                    self.task,
+                    "Path",
+                    side_effect=lambda p: fake_lock if str(p).endswith(".lock") else Path(p),
+                ),
+            ):
+                self.assertIsNone(self.task._ensure_agy_ramdisk())
+
+        # 3. Linux: resolves symlinked /dev/shm and survives concurrent FileExistsError on mkdir.
+        real_shm = self.base / "run-shm"
+        real_shm.mkdir()
+        linux_root = real_shm / "agy-tasks-me"
+        linux_root.mkdir()
+        with (
+            mock.patch.object(self.task.sys, "platform", "linux"),
+            mock.patch.object(self.task, "_agy_ramdisk_root", return_value=linux_root),
+            mock.patch.object(self.task.os.path, "realpath", return_value=str(real_shm)),
+            mock.patch.object(self.task.os.path, "ismount", side_effect=lambda p: Path(p) == real_shm),
+            mock.patch.object(self.task.os, "mkdir", side_effect=FileExistsError),
+        ):
+            self.assertEqual(self.task._ensure_agy_ramdisk(), linux_root)
+
 
 if __name__ == "__main__":
     unittest.main()

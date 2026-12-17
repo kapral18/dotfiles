@@ -91,7 +91,7 @@ M.ts_move_exports = function()
 
     local snapshots = {}
     for uri in pairs(edit.changes) do
-      local buf = vim.uri_to_bufnr(uri)
+      local buf = vim.uri.to_buf(uri)
       vim.fn.bufload(buf)
       if loaded_ticks[buf] and loaded_ticks[buf] ~= vim.api.nvim_buf_get_changedtick(buf) then
         fail("An affected buffer changed during the refactor; try again")

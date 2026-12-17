@@ -3,7 +3,7 @@ local K8sSchema = require("util.k8s")
 vim.api.nvim_create_autocmd("FileType", {
   pattern = "helm",
   callback = function()
-    vim.keymap.set("n", "gK", K8sSchema.show_property, { buffer = true, desc = "Kubernetes JSON schema" })
+    vim.keymap.set("n", "gK", K8sSchema.show_property, { buf = 0, desc = "Kubernetes JSON schema" })
   end,
 })
 

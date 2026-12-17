@@ -192,7 +192,7 @@ return {
             end
 
             vim.keymap.set("n", "q", cleanup_and_close, {
-              buffer = true,
+              buf = 0,
               silent = true,
               noremap = true,
               desc = "Clear diff and close tab",

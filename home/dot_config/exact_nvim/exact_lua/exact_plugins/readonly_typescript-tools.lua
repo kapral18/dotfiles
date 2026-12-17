@@ -44,7 +44,7 @@ local function is_runtime_extension_uri(uri)
   if type(uri) ~= "string" then
     return false
   end
-  local path = vim.uri_to_fname(uri):gsub("\\", "/")
+  local path = vim.uri.to_fname(uri):gsub("\\", "/")
   for _, marker in ipairs(runtime_extension_path_markers) do
     if path:find(marker, 1, true) then
       return true
