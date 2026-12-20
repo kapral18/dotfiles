@@ -15,12 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-CATEGORIES = {"brew", "casks", "gh", "mise", "cargo", "pnpm", "gems", "go", "uv"}
-# Package managers wait for the lane that upgrades their binary or runtime.
-DEPENDENTS = {
-    "brew": {"gh", "mise", "uv"},
-    "mise": {"cargo", "pnpm", "gems", "go"},
-}
+CATEGORIES = {"brew", "casks", "brew_cleanup", "manual", "gh", "mise", "cargo", "pnpm", "gems", "go", "uv"}
 XDG_KEYS = ("XDG_RUNTIME_DIR", "XDG_STATE_HOME")
 
 
@@ -73,11 +68,8 @@ class NativeRunner:
             directory = self.root / name
             directory.mkdir(mode=0o700)
             self.env[key] = str(directory)
-        # ,update fetches Homebrew data before the lanes and cleans up after them; lanes must not
-        # clean up themselves while the brew and casks lanes overlap.
         task_env = {
             **{key: os.environ.get(key) for key in XDG_KEYS},
-            "UPDATE_BREW_FETCHED": "1",
             "HOMEBREW_NO_INSTALL_CLEANUP": "1",
         }
         # dekit jobs start with umask 027; files a lane writes must get the caller's modes, and
@@ -85,7 +77,20 @@ class NativeRunner:
         mask = os.umask(0)
         os.umask(mask)
         selected = set(self.args.categories)
-        depended_on = {parent for parent, children in DEPENDENTS.items() if parent in selected and children & selected}
+        dependents = {
+            "brew": {"gh", "mise", "uv", "brew_cleanup"},
+            "casks": {"brew_cleanup"},
+            "brew_cleanup": {"manual"},
+        }
+        dependents.setdefault("mise" if "mise" in selected else "brew", set()).update({"cargo", "pnpm", "gems", "go"})
+        depended_on = set()
+        for parent, children in dependents.items():
+            waiting = [name for name in self.args.categories if name in children]
+            if parent in selected and waiting:
+                depended_on.add(parent)
+                print(f"  →  After {parent}: {', '.join(waiting)}", flush=True)
+        if "mise" in selected:
+            print("  →  The mise pane waits for the ,mise-bump menu", flush=True)
         tasks = {}
         for category in self.args.categories:
             wrapper = self.root / f"{category}.sh"
@@ -113,7 +118,7 @@ class NativeRunner:
                 "cwd": os.getcwd(),
                 "env": {**task_env, "UPDATE_TALLY_FILE": str(self.root / f"{category}.tally")},
             }
-            deps = [parent for parent, children in DEPENDENTS.items() if parent in selected and category in children]
+            deps = [parent for parent, children in dependents.items() if parent in selected and category in children]
             if deps:
                 tasks[category]["deps"] = deps
         (self.root / "dekit.yaml").write_text(

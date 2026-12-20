@@ -199,6 +199,13 @@ run_timed() {
 
 _tmpdir=""
 
+_create_tmpdir() {
+  _tmpdir=$(mktemp -d) || {
+    step_fail "failed to create update directory"
+    return 1
+  }
+}
+
 _cleanup() {
   [ -n "$_tmpdir" ] && rm -rf "$_tmpdir"
   _tmpdir=""
@@ -206,55 +213,34 @@ _cleanup() {
 }
 trap _cleanup EXIT
 
-_short_label() {
-  printf '%s' "${1#update_}"
-}
-
-_active_list() {
-  local active="$1"
-  shift
-  local -a found=()
-  local item
-  for item in "$@"; do
-    [[ "$active" == *" $item "* ]] && found+=("$item")
-  done
-  local n=${#found[@]}
-  [ "$n" -eq 0 ] && return 1
-  if [ "$n" -eq 1 ]; then
-    printf '%s' "${found[0]}"
-    return 0
-  fi
-  local joined="${found[0]}" i
-  for ((i = 1; i < n - 1; i++)); do
-    joined+=", ${found[i]}"
-  done
-  printf '%s and %s' "$joined" "${found[n - 1]}"
-}
-
 run_parallel() {
-  local -a funcs=("$@")
-
-  local -a active_funcs=()
   local -a active_labels=()
-  for fn in "${funcs[@]}"; do
-    local cat
-    cat=$(_short_label "$fn")
+  local cat count=0
+  for cat in brew casks; do
     if should_run "$cat"; then
-      active_funcs+=("$fn")
       active_labels+=("$cat")
+      count=$((count + 1))
+    fi
+  done
+  if [ "$count" -gt 0 ]; then
+    active_labels+=(brew_cleanup)
+  fi
+  for cat in manual gh mise uv cargo pnpm gems go; do
+    if should_run "$cat"; then
+      active_labels+=("$cat")
+      count=$((count + 1))
     fi
   done
 
-  [ ${#active_funcs[@]} -eq 0 ] && return 0
-
-  if [ ${#active_funcs[@]} -eq 1 ] || ! has_cmd dekit || [ "$dry_run" -eq 1 ]; then
-    for fn in "${active_funcs[@]}"; do
-      "$fn"
+  [ "$count" -eq 0 ] && return 0
+  if [ "$count" -eq 1 ] || ! has_cmd dekit || [ "$dry_run" -eq 1 ]; then
+    for cat in "${active_labels[@]}"; do
+      "update_$cat" || true
     done
     return 0
   fi
 
-  _tmpdir=$(mktemp -d)
+  _create_tmpdir || return 1
   local self
   self=$(realpath "$0")
 
@@ -266,20 +252,7 @@ run_parallel() {
   local -a runner_args=(--script "$self" --results "$results")
   [ "$verbose" -eq 1 ] && runner_args+=(--verbose)
 
-  step_info "running ${#active_funcs[@]} steps in parallel (dekit TUI — q or Q closes updates)"
-  local active_str=" ${active_labels[*]} " waiting="" verb=""
-  if [[ "$active_str" == *" brew "* ]] && waiting=$(_active_list "$active_str" gh mise uv); then
-    if [[ "$waiting" == *" and "* ]]; then verb=start; else verb=starts; fi
-    step_info "$waiting $verb after brew"
-  fi
-  if [[ "$active_str" == *" mise "* ]]; then
-    if waiting=$(_active_list "$active_str" cargo pnpm gems go); then
-      if [[ "$waiting" == *" and "* ]]; then verb=start; else verb=starts; fi
-      step_info "the mise pane waits for its ,mise-bump menu; $waiting $verb after it"
-    else
-      step_info "the mise pane waits for its ,mise-bump menu"
-    fi
-  fi
+  step_info "scheduling ${#active_labels[@]} jobs (dekit TUI — q or Q closes updates)"
   python3 "$helper" "${runner_args[@]}" "${active_labels[@]}" <&0 &
   helper_pid=$!
   trap '_parallel_signal INT 130' INT
@@ -299,7 +272,7 @@ run_parallel() {
   if [ "$rc" -ge 128 ]; then
     exit "$rc"
   elif [ "$rc" -ne 0 ]; then
-    step_fail "native dekit lifecycle failed" "exit $rc; manual updates skipped"
+    step_fail "native dekit lifecycle failed" "exit $rc"
   fi
 
   rm -rf "$_tmpdir"
@@ -345,7 +318,6 @@ update_dotfiles() {
 }
 
 update_brew() {
-  should_run "brew" || return 0
   section "Homebrew"
 
   if ! has_cmd brew; then
@@ -367,28 +339,21 @@ update_brew() {
   fi
 }
 
-# HOMEBREW_NO_AUTO_UPDATE keeps brew on cached data. The parent fetches once before the brew
-# and casks lanes run in parallel (brew update holds a single lock), and cleans up once after
-# them: brew cleanup deletes cask staging without a lock, so it must not overlap a cask upgrade.
-# Lanes started by the dekit runner skip both (UPDATE_BREW_FETCHED).
+# brew update takes a single lock. Cleanup can delete cask staging without a lock.
 update_brew_fetch() {
   should_run "brew" || should_run "casks" || return 0
-  [ -z "${UPDATE_BREW_FETCHED:-}" ] || return 0
   has_cmd brew || return 0
   section "Homebrew fetch"
   run_timed "brew update (fetch)" brew update || true
 }
 
 update_brew_cleanup() {
-  should_run "brew" || should_run "casks" || return 0
-  [ -z "${UPDATE_BREW_FETCHED:-}" ] || return 0
   has_cmd brew || return 0
   section "Homebrew cleanup"
   run_timed "brew cleanup" brew cleanup --prune=30 -s || true
 }
 
 update_casks() {
-  should_run "casks" || return 0
   section "Homebrew casks"
 
   if ! has_cmd brew; then
@@ -406,7 +371,6 @@ update_casks() {
 }
 
 update_gh() {
-  should_run "gh" || return 0
   section "GitHub CLI extensions"
 
   if ! has_cmd gh; then
@@ -418,7 +382,6 @@ update_gh() {
 }
 
 update_mise() {
-  should_run "mise" || return 0
   section "mise (language runtimes)"
 
   if ! has_cmd mise; then
@@ -451,7 +414,6 @@ update_mise() {
 }
 
 update_cargo() {
-  should_run "cargo" || return 0
   section "Cargo crates"
 
   if ! has_cmd cargo; then
@@ -467,7 +429,6 @@ update_cargo() {
 }
 
 update_pnpm() {
-  should_run "pnpm" || return 0
   section "pnpm global packages"
 
   if ! has_cmd ,install-pnpm-pkgs; then
@@ -479,7 +440,6 @@ update_pnpm() {
 }
 
 update_gems() {
-  should_run "gems" || return 0
   section "Ruby gems"
 
   if ! has_cmd gem; then
@@ -491,7 +451,6 @@ update_gems() {
 }
 
 update_go() {
-  should_run "go" || return 0
   section "Go packages"
 
   if ! has_cmd go; then
@@ -507,7 +466,6 @@ update_go() {
 }
 
 update_uv() {
-  should_run "uv" || return 0
   section "uv tools (Python)"
 
   if ! has_cmd uv; then
@@ -519,7 +477,6 @@ update_uv() {
 }
 
 update_manual() {
-  should_run "manual" || return 0
   section "Manual packages (GitHub releases)"
 
   local script="$HOME/.local/share/chezmoi/home/.chezmoiscripts/run_onchange_after_05-install-custom-packages.sh.tmpl"
@@ -534,10 +491,14 @@ update_manual() {
   fi
 
   local rendered
-  rendered=$(mktemp)
+  if [ -n "$tally_file" ]; then
+    rendered="$tally_file.sh"
+  else
+    _create_tmpdir || return 1
+    rendered="$_tmpdir/manual.sh"
+  fi
 
   if chezmoi execute-template < "$script" > "$rendered" 2> /dev/null; then
-    chmod +x "$rendered"
     run_timed "install/update manual packages" bash "$rendered" || true
   else
     step_fail "failed to render manual packages script"
@@ -553,26 +514,15 @@ printf '\n'
 
 overall_start=$(date +%s)
 
-# Phase 1: dotfiles must run first (pulls new package/runtime definitions)
-update_dotfiles
-
-update_brew_fetch
-
-parallel_rc=0
-run_parallel update_brew update_casks update_gh update_mise update_uv \
-  update_cargo update_pnpm update_gems update_go || parallel_rc=$?
-
-# Phase 3: manual packages run after Homebrew cleanup so non-Homebrew apps and
-# release assets converge after managed cask cleanup. A failed runner may leave lanes alive,
-# so neither runs then.
-if [ "$parallel_rc" -eq 0 ]; then
-  update_brew_cleanup
-  update_manual
-fi
-
-# A parallel lane reports its step tally to the parent runner.
-if [ -n "${UPDATE_TALLY_FILE:-}" ]; then
-  printf '%s %s %s\n' "$total_updated" "$total_skipped" "$total_failed" > "$UPDATE_TALLY_FILE"
+tally_file=${UPDATE_TALLY_FILE:-}
+if [ -n "$tally_file" ]; then
+  unset UPDATE_TALLY_FILE
+  "update_$only" || true
+  printf '%s %s %s\n' "$total_updated" "$total_skipped" "$total_failed" > "$tally_file"
+else
+  update_dotfiles
+  update_brew_fetch
+  run_parallel || true
 fi
 
 overall_end=$(date +%s)

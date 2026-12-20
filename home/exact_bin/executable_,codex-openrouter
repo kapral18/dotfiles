@@ -20,10 +20,6 @@ if [[ -z "$api_key" ]]; then
 fi
 export OPENROUTER_API_KEY="$api_key"
 
-# Model and effort are selectable. Codex's model_providers schema is deny_unknown_fields with no
-# extra-body channel, so effort rides a model-agnostic OpenRouter workspace preset:
-# `<model>@preset/effort-<level>` on /api/v1/responses. Every --model uses the same slug.
-# `model_reasoning_effort` stays unset so the preset is the single source of effort.
 OPENROUTER_MODEL="xiaomi/mimo-v2.6-pro"
 OPENROUTER_EFFORT="high"
 OPENROUTER_CONTEXT="long"
@@ -39,8 +35,12 @@ while [[ $# -gt 0 ]]; do
     OPENROUTER_MODEL="$2"
     shift 2
     ;;
-  --model=*)
+  --model=* | -m=*)
     OPENROUTER_MODEL="${1#*=}"
+    shift
+    ;;
+  -m*)
+    OPENROUTER_MODEL="${1#-m}"
     shift
     ;;
   --effort | --reasoning-effort | --thinking)
@@ -71,7 +71,7 @@ while [[ $# -gt 0 ]]; do
     OPENROUTER_CONTEXT="${1#*=}"
     shift
     ;;
-  -c | -c=* | --config | --config=* | --profile | --profile=*)
+  -c* | --config | --config=* | -p* | --profile | --profile=* | --oss | --local-provider | --local-provider=*)
     echo "Error: ,codex-openrouter pins OpenRouter; $1 is not supported." >&2
     exit 2
     ;;
@@ -103,7 +103,6 @@ if [[ ! -x "$OPENROUTER_PRESET_HELPER" ]]; then
   echo "Error: OpenRouter preset helper missing at $OPENROUTER_PRESET_HELPER." >&2
   exit 1
 fi
-export OPENROUTER_API_KEY="$api_key"
 readonly OPENROUTER_WIRE_MODEL="$OPENROUTER_MODEL@preset/effort-$OPENROUTER_EFFORT"
 "$OPENROUTER_PRESET_HELPER" "$OPENROUTER_EFFORT"
 
@@ -115,21 +114,5 @@ trap codex_catalog_cleanup EXIT
 "$OPENROUTER_PRESET_HELPER" --codex-model-catalog "$OPENROUTER_CONTEXT" \
   "$OPENROUTER_WIRE_MODEL" >"$codex_catalog"
 
-# OpenRouter answers /api/v1/responses, and Codex 0.146.0 attaches its full built-in tool set
-# behind a provider-prefixed slug there, so no wire rewriting is needed on this route.
-args=(
-  -c "model_providers.openrouter.base_url=\"https://openrouter.ai/api/v1\""
-  -c "model_providers.openrouter.name=\"OpenRouter\""
-  -c "model_providers.openrouter.env_key=\"OPENROUTER_API_KEY\""
-  -c "model_providers.openrouter.wire_api=\"responses\""
-  -c "model_provider=\"openrouter\""
-  # The selected catalog owns every route's per-model capacity. These large
-  # overrides neutralize inherited global caps; Codex clamps them per catalog
-  # entry, including the 90% automatic-compaction ceiling.
-  -c "model_context_window=9223372036854775807"
-  -c "model_auto_compact_token_limit=9223372036854775807"
-  -c "model_catalog_json=\"$codex_catalog\""
-  --model "$OPENROUTER_WIRE_MODEL"
-)
-
-"$codex_bin" "${args[@]}" "${cli_args[@]}"
+CODEX_WRAPPER_OPENROUTER_CATALOG="$codex_catalog" \
+  "$codex_bin" --model "$OPENROUTER_WIRE_MODEL" "${cli_args[@]}"

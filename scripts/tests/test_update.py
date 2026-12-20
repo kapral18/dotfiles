@@ -300,7 +300,9 @@ exit "${{UPDATE_TEST_{category.upper()}_RC:-0}}"
         self.env["UPDATE_TEST_BREW_RC"] = "5"
         self.env["UPDATE_TEST_MISE_RC"] = "6"
 
-        result = self.run_update(["--only", "brew,casks,gh,mise,uv,cargo,pnpm,gems,go"])
+        marker = self.prepare_manual()
+        result = self.run_update(["--only", "brew,casks,gh,mise,uv,cargo,pnpm,gems,go,manual"])
+        self.assertTrue(marker.exists())
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("2 failed", result.stdout)
@@ -309,6 +311,8 @@ exit "${{UPDATE_TEST_{category.upper()}_RC:-0}}"
         expected_deps = {
             "brew": None,
             "casks": None,
+            "brew_cleanup": ["brew", "casks"],
+            "manual": ["brew_cleanup"],
             "gh": ["brew"],
             "mise": ["brew"],
             "uv": ["brew"],
@@ -329,16 +333,14 @@ exit "${{UPDATE_TEST_{category.upper()}_RC:-0}}"
         solo_launch = self.invocations()[0]
         self.assertNotIn("deps", solo_launch["config"]["tasks"]["brew"])
         self.assertNotIn("deps", solo_launch["config"]["tasks"]["casks"])
-        self.assertEqual(solo_launch["wrapper_rcs"]["brew"], 1)
+        self.assertEqual(solo_launch["wrapper_rcs"], {"brew": 0, "casks": 0, "brew_cleanup": 0})
 
         self.calls.unlink()
         self.env["UPDATE_TEST_BREW_INT"] = "1"
         interrupted = self.run_update(["--only", "brew,uv"])
         self.assertEqual(interrupted.returncode, 1, interrupted.stdout + interrupted.stderr)
-        self.assertIn("uv starts after brew", interrupted.stdout)
-        self.assertNotIn("gh, mise and uv", interrupted.stdout)
         int_launch = self.invocations()[0]
-        self.assertEqual(int_launch["wrapper_rcs"], {"brew": 0, "uv": 0})
+        self.assertEqual(int_launch["wrapper_rcs"], {"brew": 0, "uv": 0, "brew_cleanup": 0})
         self.assertIn("3 updated", interrupted.stdout)
         self.assertIn("1 failed", interrupted.stdout)
 
@@ -346,10 +348,7 @@ exit "${{UPDATE_TEST_{category.upper()}_RC:-0}}"
         self.env.pop("UPDATE_TEST_BREW_INT", None)
         partial_mise = self.run_update(["--only", "brew,mise"])
         self.assertEqual(partial_mise.returncode, 1, partial_mise.stdout + partial_mise.stderr)
-        self.assertIn("mise starts after brew", partial_mise.stdout)
-        self.assertIn("the mise pane waits for its ,mise-bump menu", partial_mise.stdout)
-        self.assertNotIn("cargo", partial_mise.stdout)
-        self.assertEqual(self.invocations()[0]["wrapper_rcs"], {"brew": 0, "mise": 1})
+        self.assertEqual(self.invocations()[0]["wrapper_rcs"], {"brew": 0, "mise": 1, "brew_cleanup": 0})
 
     def test_when_a_parallel_lane_skips_should_count_it_as_skipped(self) -> None:
         (self.bin / "uv").unlink()
@@ -452,11 +451,11 @@ exit "${{UPDATE_TEST_{category.upper()}_RC:-0}}"
         )
         template.parent.mkdir(parents=True)
         marker = self.root / "manual-ran"
-        template.write_text(f"touch '{marker}'\n")
+        template.write_text(f"echo ran >> '{marker}'\n")
         self.write_command("chezmoi", "#!/bin/bash\ncat\n")
         return marker
 
-    def test_when_startup_or_attach_fails_should_stop_and_skip_manual(self) -> None:
+    def test_when_startup_or_attach_fails_should_stop_without_replaying_jobs(self) -> None:
         marker = self.prepare_manual()
         for mode in ("up_failure", "attach_failure"):
             with self.subTest(mode=mode):
@@ -465,12 +464,14 @@ exit "${{UPDATE_TEST_{category.upper()}_RC:-0}}"
                 result = self.run_update(["--only", "gh,uv,manual"])
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("native dekit lifecycle failed", result.stdout)
-                self.assertFalse(marker.exists())
+                self.assertEqual(
+                    marker.read_text() if marker.exists() else "", "ran\n" if mode == "attach_failure" else ""
+                )
                 calls = self.invocations()
                 self.assertEqual(calls[-1]["command"], ["runner", "stop"])
                 self.assertFalse(Path(calls[0]["root"]).exists())
 
-    def test_when_runner_already_stopped_should_finish_cleanup_and_run_manual(self) -> None:
+    def test_when_runner_already_stopped_should_finish_cleanup(self) -> None:
         marker = self.prepare_manual()
         self.env["UPDATE_TEST_MODE"] = "stop_failure"
         self.env["UPDATE_TEST_RUNNER_STATUS"] = "absent"
@@ -480,12 +481,12 @@ exit "${{UPDATE_TEST_{category.upper()}_RC:-0}}"
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue(marker.exists(), "verified shutdown must allow the manual phase")
+        self.assertTrue(marker.exists())
         self.assertFalse(root.exists())
         self.assertNotIn("Runner is not running", result.stderr)
         self.assertNotIn("native dekit lifecycle failed", result.stdout)
 
-    def test_when_runner_absence_is_unverified_should_retain_root_and_skip_manual(self) -> None:
+    def test_when_runner_absence_is_unverified_should_retain_root(self) -> None:
         marker = self.prepare_manual()
         for status in ("running", "unknown", "query_failure", "malformed", "wrong_shape"):
             with self.subTest(status=status):
@@ -496,7 +497,8 @@ exit "${{UPDATE_TEST_{category.upper()}_RC:-0}}"
                 result = self.run_update(["--only", "gh,uv,manual"])
 
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertFalse(marker.exists())
+                self.assertTrue(marker.exists())
+                marker.unlink()
                 root = Path(self.invocations()[0]["root"])
                 self.addCleanup(shutil.rmtree, root)
                 self.assertTrue(root.exists())

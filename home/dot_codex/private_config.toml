@@ -5,20 +5,18 @@ sandbox_mode = "danger-full-access"
 web_search = "cached"
 check_for_update_on_startup = true
 personality = "pragmatic"
-model = "gpt-6.1-sol"
-model_reasoning_effort = "ultra"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
 service_tier = "default"
 
 # __MCP_SERVERS__
 
 [tui]
 auto_recap = false
+screen_reader_detection_done = true
 status_line = ["model-with-reasoning", "current-dir", "context-remaining"]
 
 [features]
 hooks = true
-multi_agent = true
 prevent_idle_sleep = true
-# ai-kb is the sole durable semantic store; pin codex's experimental auto-memory
-# off so a default flip can't create a second one.
 memories = false

@@ -53,11 +53,20 @@ class TestOpenRouterWrappers(unittest.TestCase):
         bindir.mkdir()
         capture = (
             f"#!{sys.executable}\nimport json,os,sys\n"
-            "print(json.dumps({'env': dict(os.environ), 'argv': sys.argv[1:]}))\n"
+            "from pathlib import Path\nimport subprocess\n"
+            "args = sys.argv[1:]\n"
+            "data = {'env': dict(os.environ), 'argv': args}\n"
+            "if '--profile' in args:\n"
+            "    profile = Path(os.environ['CODEX_HOME']) / (args[args.index('--profile')+1]+'.config.toml')\n"
+            "    data['profile'] = json.loads(subprocess.check_output(['yq','-p=toml','-o=json','.',profile]))\n"
+            "print(json.dumps(data))\n"
         )
         for path in (bindir / name for name in ("claude", "codex")):
             path.write_text(capture)
             path.chmod(0o755)
+        shim = bindir / ",codex"
+        shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{CODEX_COMMAND}" "$@"\n')
+        shim.chmod(0o755)
         calls = home / "preset-calls"
         helper = home / "lib/shared/openrouter_presets.py"
         helper.write_text(
@@ -72,7 +81,8 @@ class TestOpenRouterWrappers(unittest.TestCase):
             "HOME": str(home),
             "PATH": f"{bindir}:{os.environ['PATH']}",
             "OPENROUTER_API_KEY": "fixture-key",
-            "CODEX_WRAPPER_BIN": str(bindir / "codex"),
+            "CODEX_WRAPPER_BIN": str(bindir / ",codex"),
+            "CODEX_REAL_BIN": str(bindir / "codex"),
             "PRESET_CALLS": str(calls),
         }
         return calls, env
@@ -112,7 +122,6 @@ class TestOpenRouterWrappers(unittest.TestCase):
                             "moonshotai/kimi-k3",
                             "--effort",
                             effort,
-                            "-p",
                             "fixture",
                         ],
                         capture_output=True,
@@ -126,21 +135,14 @@ class TestOpenRouterWrappers(unittest.TestCase):
                     self.assertIn(wire, observed["argv"])
                     self.assertNotIn("--agents", observed["argv"])
                     if harness == "codex":
-                        config = {}
-                        for flag, value in zip(observed["argv"], observed["argv"][1:]):
-                            if flag == "-c":
-                                key, setting = value.split("=", 1)
-                                config[key] = setting.strip('"')
-                        expected = {
-                            "model_provider": "openrouter",
-                            "model_providers.openrouter.base_url": "https://openrouter.ai/api/v1",
-                            "model_providers.openrouter.env_key": "OPENROUTER_API_KEY",
-                            "model_providers.openrouter.wire_api": "responses",
-                        }
-                        self.assertEqual({key: config.get(key) for key in expected}, expected)
-                        self.assertEqual(
-                            observed["env"].get(config["model_providers.openrouter.env_key"]), "fixture-key"
-                        )
+                        profile = observed["profile"]
+                        self.assertEqual(profile["model_provider"], "openrouter")
+                        provider = profile["model_providers"]["openrouter"]
+                        self.assertEqual(provider["base_url"], "https://openrouter.ai/api/v1")
+                        self.assertEqual(provider["wire_api"], "responses")
+                        self.assertEqual(provider["env_key"], "OPENROUTER_API_KEY")
+                        self.assertNotIn("fixture-key", json.dumps(profile))
+                        self.assertEqual(observed["env"][provider["env_key"]], "fixture-key")
 
     def test_SHOULD_refuse_an_unknown_effort_before_touching_the_account(self):
         module = _load_openrouter_presets_module()
@@ -569,37 +571,22 @@ class TestOpenRouterWrappers(unittest.TestCase):
                 )
 
     def test_SHOULD_hard_pin_codex_route_over_environment_values(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            bindir = Path(tmp)
-            codex = bindir / "codex"
-            codex.write_text(
-                """#!/usr/bin/env bash
-printf 'args=%s\\n' "$*"
-""",
-                encoding="utf-8",
-            )
-            codex.chmod(0o755)
-            env = {
-                **os.environ,
-                "PATH": f"{bindir}:{os.environ['PATH']}",
-                "OPENROUTER_API_KEY": "fixture-key",
-            }
-            codex_result = subprocess.run(
-                [
-                    modern_bash(),
-                    str(REPO / "home/exact_bin/executable_,codex-openrouter"),
-                    "--ask-for-approval",
-                    "on-request",
-                ],
-                capture_output=True,
-                text=True,
-                env={**env, "CODEX_WRAPPER_BIN": str(codex), "CODEX_OPENROUTER_MODEL": "other-model"},
-            )
-
-        assert codex_result.returncode == 0, codex_result.stderr
-        assert f"--model {OPENROUTER_WIRE_PIN}" in codex_result.stdout
-        # Effort rides the preset slug, not a Codex body field, so model_reasoning_effort is unset.
-        assert "model_reasoning_effort" not in codex_result.stdout
+        _, env = self._openrouter_route_fixture()
+        result = subprocess.run(
+            [
+                modern_bash(),
+                str(REPO / "home/exact_bin/executable_,codex-openrouter"),
+                "--ask-for-approval",
+                "on-request",
+            ],
+            capture_output=True,
+            text=True,
+            env={**env, "CODEX_OPENROUTER_MODEL": "other-model"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        observed = json.loads(result.stdout)
+        self.assertIn(OPENROUTER_WIRE_PIN, observed["argv"])
+        self.assertNotIn("model_reasoning_effort", observed["profile"])
 
     def test_SHOULD_project_small_prompt_and_output_limits_to_claude(self):
         _, env = self._openrouter_route_fixture()

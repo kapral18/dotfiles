@@ -1,19 +1,8 @@
 #!/usr/bin/env bash
 # Description: Launch Codex against the local llama.cpp server.
-#
-# Wraps the verbose provider-override flags Codex needs to talk to llama-server:
-#   -c model_providers.llama-cpp.base_url=http://127.0.0.1:8080/v1
-#   -c model_providers.llama-cpp.name=llama.cpp
-#   -c model_provider=llama-cpp
-# Host/port come from LLAMA_CPP_HOST/PORT. Injects --model $CODEX_LLAMA_CPP_MODEL
-# (default nemotron-3.5) only when the caller did not pass their own --model/-m, so
-# `,codex-llama-cpp --model qwen3.8-27b ...` selects the model with no duplicate
-# flag. The ~/bin/,codex shim still injects the llama.cpp model catalog json.
 
 set -euo pipefail
 
-LLAMA_CPP_HOST="${LLAMA_CPP_HOST:-127.0.0.1}"
-LLAMA_CPP_PORT="${LLAMA_CPP_PORT:-8080}"
 CODEX_LLAMA_CPP_MODEL="${CODEX_LLAMA_CPP_MODEL-nemotron-3.5}"
 
 if ! command -v ,codex >/dev/null 2>&1; then
@@ -21,22 +10,16 @@ if ! command -v ,codex >/dev/null 2>&1; then
   exit 127
 fi
 
-base_url="http://${LLAMA_CPP_HOST}:${LLAMA_CPP_PORT}/v1"
-
 caller_set_model=false
 for arg in "$@"; do
   case "$arg" in
-  --model | -m | --model=*) caller_set_model=true ;;
+  --) break ;;
+  --model | -m* | --model=*) caller_set_model=true ;;
   esac
 done
 
-args=(
-  -c "model_providers.llama-cpp.base_url=\"${base_url}\""
-  -c "model_providers.llama-cpp.name=\"llama.cpp\""
-  -c "model_provider=\"llama-cpp\""
-)
 if [[ "$caller_set_model" == false && -n "$CODEX_LLAMA_CPP_MODEL" ]]; then
-  args+=(--model "$CODEX_LLAMA_CPP_MODEL")
+  set -- --model "$CODEX_LLAMA_CPP_MODEL" "$@"
 fi
 
-exec ,llama-cpp run -- ,codex "${args[@]}" "$@"
+exec ,llama-cpp run -- env CODEX_WRAPPER_LLAMA=1 ,codex "$@"
