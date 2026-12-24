@@ -130,6 +130,12 @@ width = 40
 height = 3
 
 [[keys.command]]
+key = "prefix+shift+e"
+type = "shell"
+command = "python3 ~/.config/herdr/scripts/panes/equalize_panes.py"
+description = "even out the focused pane and its siblings"
+
+[[keys.command]]
 key = "prefix+t"
 type = "popup"
 command = "bash ~/.config/herdr/scripts/panes/join_pane.sh right"
