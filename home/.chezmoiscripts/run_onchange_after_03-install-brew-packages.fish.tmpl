@@ -14,6 +14,14 @@ for tap in $pending_taps
     brew trust --tap $tap; or exit 1
 end
 
+set -l brew_prefix (brew --prefix); or exit 1
+set -l declared_formulae (brew bundle list --global --formula); or exit 1
+set -l installed_formulae (brew list --formula --full-name); or exit 1
+# Unlink ~/Applications/Leech.app before untap/cleanup removes the formula binary.
+if not contains -- cyriltovena/tap/leech $declared_formulae; and contains -- cyriltovena/tap/leech $installed_formulae
+    "$brew_prefix/opt/leech/bin/leech" --unlink-app; or exit 1
+end
+
 # cleanup --force resets brew trust to the Brewfile before it untaps, so a tap that
 # still has installed formulae fails as untrusted. Trust and untap retired taps first.
 # This grants trust to any undeclared tap and uninstalls everything installed from it.
@@ -42,6 +50,10 @@ end
 
 brew bundle cleanup --global --force --no-mas; or exit 1
 brew bundle --global --no-upgrade; or exit 1
+
+if contains -- cyriltovena/tap/leech $declared_formulae
+    "$brew_prefix/opt/leech/bin/leech" --link-app; or exit 1
+end
 
 # Casks with a manual installer only stage their setup app; run it until the app it installs exists.
 set -l caskroom (brew --caskroom)

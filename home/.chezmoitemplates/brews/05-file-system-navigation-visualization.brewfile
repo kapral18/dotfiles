@@ -17,3 +17,8 @@ brew "yazi"
 # Smarter cd command
 # https://github.com/ajeetdsouza/zoxide
 brew "zoxide"
+
+# Native macOS disk explorer with a live map and bulk cleanup
+# https://github.com/cyriltovena/leech
+tap "cyriltovena/tap", trusted: true
+brew "cyriltovena/tap/leech"
